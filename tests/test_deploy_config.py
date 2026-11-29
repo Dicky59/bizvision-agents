@@ -52,6 +52,30 @@ def test_caddy_is_the_only_proxy_in_front() -> None:
     assert re.search(r"^TRUSTED_PROXY_COUNT=1$", env, re.MULTILINE)
 
 
+def test_caddy_logs_no_client_addresses() -> None:
+    """No access log, and Caddy's own error logs are stripped of the request and peer address."""
+    lines = (ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8").splitlines()
+    directives = [line.strip() for line in lines if not line.strip().startswith("#")]
+    # The only `log` directive is the global filter; a bare `log` in a site enables access logs.
+    assert [d for d in directives if d == "log" or d.startswith("log ")] == ["log default {"]
+    for rule in (
+        "request delete",
+        "remote delete",
+        "remote_ip delete",
+        r"error regexp ->\S+ ->[redacted]",
+    ):
+        assert rule in directives, rule
+
+
+def test_deploy_applies_caddyfile_changes() -> None:
+    """The Caddyfile is a single-file bind mount: `up -d` alone keeps the old config running."""
+    script = (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
+    validate = script.index("caddy caddy validate --config /etc/caddy/Caddyfile")
+    migrate = script.index("alembic upgrade head </dev/null")
+    recreate = script.index("$C up -d --force-recreate --no-deps caddy")
+    assert validate < migrate < recreate < script.index('echo "remote steps done"')
+
+
 def test_remote_deploy_commands_cannot_eat_the_script() -> None:
     """The remote part of deploy.sh is fed to `bash -s` on stdin. `compose run` attaches stdin
     (also with -T), so without </dev/null it swallows the remaining steps and bash exits 0."""

@@ -1,6 +1,21 @@
 {
 	# Certificate expiry notices (Let's Encrypt). Already public on the website.
 	email info@bizvision.fi
+
+	# No visitor IP addresses in logs (ADR-008). Access logging is off: no `log` directive in a
+	# site block. Caddy's own error logs still attach the request (remote_ip, client_ip,
+	# X-Forwarded-For) and socket errors name the peer ("write tcp a->b"), so filter those too.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request delete
+				remote delete
+				remote_ip delete
+				error regexp ->\S+ ->[redacted]
+			}
+		}
+	}
 }
 
 agents.bizvision.fi {
@@ -22,10 +37,5 @@ agents.bizvision.fi {
 	# (TRUSTED_PROXY_COUNT=1). Do not add `trusted_proxies` here without changing that count.
 	reverse_proxy api:8000 {
 		flush_interval -1 # stream SSE tokens immediately
-	}
-
-	log {
-		output stdout
-		format json
 	}
 }

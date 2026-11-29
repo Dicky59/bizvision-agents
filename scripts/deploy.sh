@@ -6,8 +6,8 @@
 #
 # Env: DEPLOY_HOST (default deploy@5.222.8.228), PUBLIC_URL (default https://agents.bizvision.fi),
 #      SKIP_PUBLIC_CHECK=1 to skip the external health check (e.g. before DNS exists).
-# Steps on the server: fetch -> checkout ref -> build image -> alembic upgrade head -> up -d ->
-# wait until the api container is healthy. Migrations are forward-only: rolling back across a
+# Steps on the server: fetch -> checkout ref -> build image -> validate Caddyfile -> alembic
+# upgrade head -> up -d -> wait until the api container is healthy -> recreate caddy. Migrations are forward-only: rolling back across a
 # migration needs a manual `alembic downgrade` first (the script warns you).
 set -euo pipefail
 
@@ -50,6 +50,7 @@ if ! git diff --quiet "$PREV" "$NEW" -- alembic/versions; then
 fi
 C="docker compose -f docker-compose.prod.yml"
 $C build </dev/null
+$C run --rm -T --no-deps caddy caddy validate --config /etc/caddy/Caddyfile </dev/null
 $C run --rm -T api alembic upgrade head </dev/null
 $C up -d --remove-orphans
 echo -n "waiting for api to become healthy"
@@ -59,6 +60,10 @@ for _ in $(seq 1 30); do
   echo -n "."; sleep 2
 done
 [ "${status:-}" = "healthy" ] || { echo; echo "api is not healthy:"; $C logs --tail 50 api; exit 1; }
+# The Caddyfile is a single-file bind mount: `up -d` does not notice that it changed, and the
+# checkout replaces the file, so a running container keeps the old one. Recreating also drops the
+# old container's log file. Costs a few seconds of downtime.
+$C up -d --force-recreate --no-deps caddy
 echo "rollback with: scripts/deploy.sh $PREV"
 echo "remote steps done"
 REMOTE

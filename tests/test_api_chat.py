@@ -1,16 +1,18 @@
 import asyncio
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 
 import httpx
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agents.assistant.types import Debug, Done, Event, Meta, Token
 from api.deps import ApiDeps
 from api.errors import ApiError
-from api.ratelimit import InMemoryLimiter
+from api.ratelimit import Decision, InMemoryLimiter
 from api.sse import encode, stream_events
 from core.db.models import Message as MessageRow
 from tests.api_helpers import ORIGIN, api_tenant, client_for, tenant_config
@@ -195,3 +197,38 @@ async def test_pump_failure_becomes_safe_error_frame() -> None:
     last = parse_sse(frames[-1].decode())[0]
     assert last[0] == "error" and last[1]["code"] == "internal"
     assert b"secret" not in frames[-1] and b"visitor@" not in frames[-1]
+
+
+class RejectAll:
+    def hit(self, key: str, limit: int, window_s: int) -> Decision:
+        return Decision(False, 60)
+
+
+async def test_client_addresses_are_never_logged(
+    sessionmaker: SM, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Caddy keeps IPs out of its logs (ADR-008); the app must not put them back."""
+    peer, forwarded = "203.0.113.9", "198.51.100.7"  # client_for's peer, Caddy's header
+    headers = {"Origin": ORIGIN, "X-Forwarded-For": forwarded}
+    caplog.set_level(logging.DEBUG)
+    async with api_tenant(sessionmaker) as t:
+        rig = Rig(sessionmaker, t.id, understand_json(), ANSWER)
+        deps = ApiDeps(
+            sessionmaker=lambda: sessionmaker,
+            chat_service=lambda: rig.service,
+            limiter=InMemoryLimiter(),
+            trusted_proxy_count=lambda: 1,
+        )
+        async with client_for(deps) as c:
+            url = f"/v1/assistant/{t.slug}/chat"
+            ok = await c.post(url, json=body(), headers=headers)
+            statuses = [
+                (await c.post(url, json=body(""), headers=headers)).status_code,
+                (await c.post(url, json=body(), headers={**headers, "Origin": "x"})).status_code,
+            ]
+        deps.limiter = RejectAll()  # the rate-limit rejection path
+        async with client_for(deps) as c:
+            last = await c.post(url, json=body(), headers=headers)
+    assert ok.status_code == 200 and last.status_code == 429, (statuses, last.status_code)
+    logged = caplog.text + "".join(str(r.__dict__) for r in caplog.records)
+    assert peer not in logged and forwarded not in logged
