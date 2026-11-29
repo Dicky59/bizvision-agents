@@ -48,8 +48,10 @@ if [ -z "${SKIP_CHAT:-}" ]; then
   echo "Chat stream (SSE)"
   vid="smoke$(date +%s)"
   out="$(mktemp)"
+  # Keep payloads ASCII (JSON \u escapes): Git Bash on Windows hands curl arguments over in the
+  # ANSI code page, so a raw non-ASCII character reaches the API as invalid UTF-8 (HTTP 400).
   curl -sN --max-time 60 -H "Origin: $GOOD_ORIGIN" -H 'Content-Type: application/json' \
-    -d "{\"visitor_id\":\"$vid\",\"message\":\"Mitä palveluita tarjoatte?\",\"language\":\"fi\"}" \
+    -d "{\"visitor_id\":\"$vid\",\"message\":\"Mit\u00e4 palveluita tarjoatte?\",\"language\":\"fi\"}" \
     -w '\nfirst-byte=%{time_starttransfer}s total=%{time_total}s\n' \
     "$BASE/v1/assistant/$TENANT/chat" > "$out"
   for ev in meta token done; do

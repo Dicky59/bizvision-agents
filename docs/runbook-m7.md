@@ -222,6 +222,14 @@ read -rs ADMIN_API_KEY && export ADMIN_API_KEY
 scripts/smoke.sh
 ```
 
+**Non-ASCII in `curl` payloads (Windows):** Git Bash passes arguments to the native Windows
+`curl.exe` in the ANSI code page, so a raw `ä` in `-d '...'` arrives as invalid UTF-8
+and the API answers `400` "error parsing the body". In scripts and hand-typed commands, write
+non-ASCII characters in JSON strings as escapes:
+`ä` → `\u00e4`, `ö` → `\u00f6`, `å` → `\u00e5`, `Ä` → `\u00c4`, `Ö` → `\u00d6`.
+For example: `"message":"Mit\u00e4 palveluita tarjoatte?"`. Alternatively, send a
+UTF-8 file with `--data-binary @body.json`.
+
 By hand, in addition:
 1. **Rate limit**: send > 20 chat messages in a minute from one machine → `429` with `Retry-After`.
    Then from a second network (phone hotspot): chat works while the first IP is limited (proves
