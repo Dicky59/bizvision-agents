@@ -34,14 +34,23 @@ Do not add any agent logic to the site.
    <Script
      src="https://agents.bizvision.fi/widget.v1.js"
      data-tenant="bizvision"
-     data-lang={locale}          // "fi" or "en", whichever language the current page is
      strategy="afterInteractive"
    />
    ```
 
-   If the site's locale handling makes `data-lang` awkward, omit it: the widget falls back to
-   `<html lang>`, which must then be correct (`fi` / `en`). Do not set `data-open`, `data-position`
-   or `data-api` (defaults are right).
+   **Do not set `data-lang`**: it pins the language, and a client-side locale switch does not reload
+   the script. Without it the widget follows `<html lang>`, including later changes, so that
+   attribute must be correct (`fi` / `en`) and updated on every locale switch. Do not set
+   `data-open`, `data-position` or `data-api` (defaults are right).
+
+   **Hide the widget while the mobile menu is open.** Where the menu's open state lives:
+
+   ```tsx
+   useEffect(() => {
+     document.documentElement.toggleAttribute("data-bizvision-hidden", menuOpen);
+     return () => document.documentElement.removeAttribute("data-bizvision-hidden");
+   }, [menuOpen]);
+   ```
 
 4. **Privacy notice** (Finnish at `/tietosuoja`, English at `/en/privacy`). Add a section covering the
    AI assistant, and add these processors to the processor table, with purpose, location and
@@ -56,12 +65,17 @@ Do not add any agent logic to the site.
    | Resend | Sends the lead notification email to BizVision | USA / EU: per Resend's DPA |
 
    Also state: what is stored (conversation text, a random visitor id, and name/email/phone/message
-   only if the visitor submits the contact form with the consent box ticked), retention (conversations
+   only if the visitor submits the contact form, ticking the box that asks to be contacted; the
+   widget stores nothing in the browser before the first chat message, and what it then stores is in
+   `sessionStorage` and gone when the tab closes), server logs (no IP addresses are written to
+   logs; IPs are held in memory for up to 24 hours for rate limiting), retention (conversations
    90 days; leads 365 days), purpose (answering questions and handling contact requests), and how to
    request erasure (the existing contact address). **Keep any existing processors and wording that
    are already correct.** If you are unsure about a legal statement, leave a clearly marked TODO for
    the owner rather than inventing one. Show the owner the final text: it must stay consistent with
-   the widget's consent wording.
+   the widget's checkbox text ("I'd like to be contacted. I have read the privacy notice."). That
+   box is not a GDPR consent declaration, so the notice must not say consent is the legal basis for
+   handling contact requests: leave the legal basis as a TODO for the owner if unsure.
    Put the notice's version/date on the page (for example "Päivitetty 2026-11 / Updated 2026-11");
    the platform stores the version string `2026-11` with each lead, so use that exact string unless
    the owner tells you otherwise.
@@ -85,6 +99,6 @@ Do not add any agent logic to the site.
 ## After merge (owner does these)
 
 - On production: open the launcher, ask "Mitä palveluita tarjoatte?", get a streamed answer with
-  sources; submit a test lead with consent and check it arrives at info@bizvision.fi.
+  sources; submit a test lead with the box ticked and check it arrives at info@bizvision.fi.
 - Vercel: delete the old chatbot env vars; revoke the old LLM API key.
 - If something is wrong: Vercel → Deployments → Instant Rollback.

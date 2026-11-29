@@ -31,7 +31,7 @@ The assistant:
 - Answers in the visitor's language (Finnish default, English supported; other languages: answer in English and say so politely).
 - Shows **source links** for answers drawn from website pages.
 - Says honestly when it doesn't know, and offers to connect the visitor with a human.
-- **Captures leads**: when the visitor wants to be contacted, asks for a quote, or the assistant can't answer, it offers a short form (name, email, optional phone, message, consent checkbox). The lead is stored and emailed to the tenant's handoff address.
+- **Captures leads**: when the visitor wants to be contacted, asks for a quote, or the assistant can't answer, it offers a short form (name, email, optional phone, message, a required checkbox asking to be contacted). The lead is stored and emailed to the tenant's handoff address.
 - Never invents prices, availability, legal/medical/financial advice, or commitments on behalf of the company. Prices are stated only if they appear verbatim in the content.
 - Stays on topic: politely declines unrelated requests (e.g. "write my essay").
 - Has a tenant-configurable tone, greeting, and suggested starter questions.
@@ -319,13 +319,14 @@ Auth: `Authorization: Bearer <ADMIN_API_KEY>`.
   ```html
   <script src="https://agents.bizvision.fi/widget.v1.js" data-tenant="bizvision" defer></script>
   ```
-  Optional attributes: `data-lang="fi|en"` (default: `<html lang>`), `data-position`, `data-open="true"`.
+  Optional attributes: `data-lang="fi|en"` (pins the language; without it the widget follows `<html lang>`, including later changes, with UI strings updated in place), `data-position`, `data-open="true"`.
+- The host page hides the whole widget (launcher and panel, state kept) by putting `data-bizvision-hidden` on `<html>`, e.g. while its mobile menu is open; removing the attribute restores it.
 - Renders inside a **Shadow DOM** so host-site CSS can't break it (and vice versa).
 - Fetches `/config`, renders launcher button → chat panel with greeting and starter questions.
 - Streams answers via `fetch` + SSE parsing (not `EventSource`, since it's a POST). Renders markdown subset safely (bold, lists, links) — **no raw HTML injection**.
 - Answer text contains inline `[n]` citation markers (ADR-005); the widget renders them as links/footnotes matching the `sources` event and never shows raw markers.
-- Shows source links under answers; shows the lead form on `lead_form` events (name, email, phone optional, message, consent checkbox with privacy link, hidden honeypot).
-- Browser storage: **loading the page or opening the panel writes nothing.** `visitor_id` (random, anonymous, per tab) is created only when the first message is sent. It lives in `sessionStorage` next to the open conversation id and the visible thread, so all of it is gone when the tab closes. The widget stores nothing in `localStorage`; on load it removes the `bv:visitor` key that earlier versions wrote there. All storage access is wrapped in try/catch (falls back to memory).
+- Shows source links under answers; shows the lead form on `lead_form` events (name, email, phone optional, message, required checkbox with privacy link, hidden honeypot). The checkbox text is a request, not a consent declaration: "Haluan, että minuun otetaan yhteyttä. Olen lukenut tietosuojaselosteen." / "I'd like to be contacted. I have read the privacy notice." (ADR-006).
+- Browser storage: **nothing is written before the first sent message** (not on page load or panel open, and not by a contact form submitted without chatting). `visitor_id` (random, anonymous, per tab) is created only when the first message is sent. It lives in `sessionStorage` next to the open conversation id and the visible thread, so all of it is gone when the tab closes. The widget stores nothing in `localStorage`; on load it removes the `bv:visitor` key that earlier versions wrote there. All storage access is wrapped in try/catch (falls back to memory).
 - Accessibility: keyboard navigable, focus trap in open panel, ARIA labels, respects `prefers-reduced-motion`, sufficient contrast with tenant colour.
 - Mobile: full-screen panel under 480 px width.
 - i18n strings in `src/i18n/fi.json` and `en.json`.
@@ -336,7 +337,7 @@ Auth: `Authorization: Bearer <ADMIN_API_KEY>`.
 
 ## 10. Observability & operations
 
-- Structured JSON logs (request id, tenant slug, conversation id, latency, token counts). No message contents above DEBUG.
+- Structured JSON logs (request id, tenant slug, conversation id, latency, token counts). No message contents above DEBUG. **No client IP addresses** in proxy or application logs: Caddy access logging is off and its error logs are filtered (ADR-008).
 - `bv usage` and the admin usage endpoint are the cost dashboard for phase 1.
 - Retention job (`bv cleanup`) deletes expired conversations/messages; schedule daily (cron on the host).
 - Optional (nice-to-have, not required): Langfuse tracing behind a setting.

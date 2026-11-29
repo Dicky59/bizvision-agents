@@ -212,7 +212,8 @@ The privacy notice (FI + EN) must list **Hetzner Online GmbH (Helsinki, Finland)
 (API hosting; IP addresses and conversation traffic pass through it) next to Anthropic, OpenAI,
 Resend and Neon; its version must match `privacy_notice_version` in `tenants/bizvision.yaml`
 (currently `2026-11`: bump it if the notice text changes, then `bvx tenants create bizvision --config tenants/bizvision.yaml`).
-Re-check the consent wording in `widget/src/i18n/{fi,en}.json` against the notice.
+Re-check the checkbox wording in `widget/src/i18n/{fi,en}.json` against the notice (it is a contact
+request, not a consent declaration: ADR-006).
 
 ## Step 11 — Smoke tests
 
@@ -225,14 +226,17 @@ By hand, in addition:
 1. **Rate limit**: send > 20 chat messages in a minute from one machine → `429` with `Retry-After`.
    Then from a second network (phone hotspot): chat works while the first IP is limited (proves
    `TRUSTED_PROXY_COUNT=1` keys on the real client address).
-2. **Lead**: submit the form in the real widget on bizvision.fi with consent → arrives at
+2. **Lead**: submit the form in the real widget on bizvision.fi with the box ticked → arrives at
    `info@bizvision.fi` (check headers: SPF/DKIM pass); `bvx leads list bizvision` shows it
    without `PENDING`; then `bvx leads delete bizvision <test-email> --yes`.
 3. `bvx usage bizvision` shows the smoke traffic cost.
 4. **No personal data in logs**: `docker compose -f docker-compose.prod.yml logs api | grep -i "<a phrase from your test chat>"` → nothing.
-5. **Reboot**: `sudo reboot`; within ~2 minutes `https://agents.bizvision.fi/healthz` is back and the
+5. **No client IPs in logs**: find your public address (`curl -4 ifconfig.me`), use the widget, close
+   the tab in the middle of an answer, then on the server
+   `docker compose -f docker-compose.prod.yml logs | grep -F "<your address>"` → nothing.
+6. **Reboot**: `sudo reboot`; within ~2 minutes `https://agents.bizvision.fi/healthz` is back and the
    certificate is unchanged.
-6. **Real devices**: iPhone Safari, Android Chrome, plus desktop Chrome/Firefox.
+7. **Real devices**: iPhone Safari, Android Chrome, plus desktop Chrome/Firefox.
 
 ## Rollback
 

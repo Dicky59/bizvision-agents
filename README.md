@@ -112,7 +112,9 @@ One script tag on the customer's site (Shadow DOM, no runtime dependencies, abou
 <script src="https://agents.bizvision.fi/widget.v1.js" data-tenant="bizvision" defer></script>
 ```
 
-Optional attributes: `data-lang="fi|en"` (default `<html lang>`), `data-position="bottom-left|bottom-right"`, `data-open="true"`, `data-api` (API base URL; default is the script's own origin).
+Optional attributes: `data-lang="fi|en"` (pins the language; leave it out to follow `<html lang>` live), `data-position="bottom-left|bottom-right"`, `data-open="true"`, `data-api` (API base URL; default is the script's own origin).
+
+To hide the widget (for example while a mobile menu is open), set an attribute on `<html>` and remove it afterwards: `document.documentElement.toggleAttribute("data-bizvision-hidden", menuOpen)`.
 
 ```bash
 cd widget && npm install

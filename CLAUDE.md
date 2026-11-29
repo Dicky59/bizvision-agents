@@ -116,7 +116,8 @@ cd widget && npm run build                  # → widget/dist/widget.js
 - Customers are Finnish companies; assume EU data-residency expectations. Database and hosting are in the EU.
 - **Never log personal data** (message contents, emails, names, phone numbers) at INFO level or above. Log IDs and metadata only.
 - Conversations and messages have a configurable retention period (default 90 days); a scheduled cleanup job deletes expired rows.
-- Lead capture requires an explicit consent checkbox; store the consent timestamp and the privacy-notice version.
+- Lead capture requires an explicit checkbox (worded as a contact request with a privacy-notice link, ADR-006); store its timestamp (`consent_at`) and the privacy-notice version.
+- No client IP addresses in proxy or application logs (ADR-008).
 - The LLM provider is behind an abstraction so a tenant can later be moved to an EU-hosted model endpoint if required.
 
 ## Language conventions
