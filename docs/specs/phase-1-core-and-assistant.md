@@ -348,7 +348,7 @@ See `docs/decisions.md` (ADR-001) for the database choice.
 **Database**
 - **Local development & tests:** PostgreSQL 16 + pgvector in Docker Compose (`db` service). Tests never depend on a cloud database.
 - **Production:** **Neon** (managed Postgres), EU region (Frankfurt), `pgvector` extension enabled in the first migration (`CREATE EXTENSION IF NOT EXISTS vector`).
-  - Use a **paid plan with scale-to-zero disabled** for the production branch, so the chatbot never waits for a cold start.
+  - Use a **paid plan** (Launch) for the production branch: autoscaling 0.25–1 CU, 7-day history retention. **Scale-to-zero stays on** for now; revisit when there is real traffic or a paying tenant (ADR-001, update 2026-11-29).
   - The API uses Neon's **direct (non-pooled) connection string** — FastAPI is a long-running process with its own SQLAlchemy pool (pool_size 5, max_overflow 5, `pool_pre_ping=True`). If the pooled endpoint (PgBouncer, transaction mode) is ever used, set asyncpg `statement_cache_size=0` and `prepared_statement_cache_size=0`.
   - Alembic always uses the direct connection string (`DATABASE_URL_DIRECT`).
   - Always connect with `sslmode=require` (asyncpg: `ssl="require"`).

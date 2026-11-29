@@ -172,7 +172,17 @@ sudo systemctl start bv-cleanup.service && journalctl -u bv-cleanup.service -n 5
 ls -lh /var/backups/bizvision
 ```
 
-**Backup policy (ADR-008):** Neon PITR (paid plan) plus the weekly on-server dump is enough for now.
+`bv-notify-pending.timer` runs hourly. After changing a unit file in the repo, deploy the commit (or
+`git pull` on the server), then:
+
+```bash
+sudo cp deploy/systemd/bv-* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart bv-notify-pending.timer
+systemctl list-timers 'bv-*'      # next notify-pending run is at the top of the hour (+ up to 2 min)
+```
+
+**Backup policy (ADR-008):** Neon PITR (paid plan, 7-day history) plus the weekly on-server dump is enough for now.
 **Before the first paying customer tenant**, add an off-box copy (likely a Hetzner Storage Box) and
 update ADR-008. Do one restore drill: create a throw-away Neon branch and
 `pg_restore --no-owner -d <branch-url> /var/backups/bizvision/bv-*.dump`.
@@ -182,9 +192,18 @@ interval, alert to your email. `/healthz` accepts both GET and HEAD.
 
 ## Step 9 — Production plan on Neon
 
-Before announcing anything: upgrade the Neon project to a paid plan and **disable scale-to-zero** on
-the `production` branch (Neon console → branch → compute settings). Free-tier cold starts add
-seconds to the first message and the PITR window is short.
+Before announcing anything (ADR-001, update 2026-11-29):
+
+1. Upgrade the Neon project to the **Launch** plan.
+2. Set **history retention to 7 days** (project settings).
+3. On the `production` branch compute (Neon console → branch → compute settings), set
+   **autoscaling 0.25–1 CU** and leave **scale-to-zero ON**.
+
+Always-on 0.25 CU costs about $20/month to save a few hundred milliseconds on the first message after
+idle. Revisit when there is real traffic or a paying tenant.
+
+**Verify:** the console shows the Launch plan, 7-day history retention, 0.25–1 CU and scale-to-zero
+enabled.
 
 ## Step 10 — Site changes and privacy notice
 

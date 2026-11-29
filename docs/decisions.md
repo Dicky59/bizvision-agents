@@ -16,14 +16,20 @@ The platform needs PostgreSQL with `pgvector`, hosted in the EU, for a one-perso
 The application already provides its own API (FastAPI), data access (SQLAlchemy + Alembic) and authentication (admin API key, tenant origin checks). Supabase's main value — Auth, Storage, Realtime, auto-generated REST — would go unused in phase 1. Self-hosting is cheapest but makes backups, upgrades and recovery the developer's responsibility.
 
 ### Decision
-- **Production:** Neon, EU region (Frankfurt), paid plan with scale-to-zero disabled on the production branch.
+- **Production:** Neon, EU region (Frankfurt), paid plan ~~with scale-to-zero disabled on the production branch~~ (scale-to-zero part superseded, see Update 2026-11-29).
 - **Local development and tests:** Postgres 16 + pgvector in Docker Compose.
 - The API connects with Neon's **direct (non-pooled)** connection string and its own SQLAlchemy pool; Alembic also uses the direct connection.
 - Neon branches: `production` (the project's default branch; originally planned as `main`), `dev` (shared development), short-lived branches for testing risky migrations against a copy of production data. Project id `lucky-haze-24832414`, AWS eu-central-1, Postgres 16.
 - Independent weekly `pg_dump` to EU object storage in addition to Neon's point-in-time restore.
 
 ### Update 2026-11-23
-The project runs on the **free plan** until go-live. Scale-to-zero and the short history window are acceptable for development only: **upgrade to a paid plan and disable scale-to-zero on `production` before go-live** (M7 checklist). Branch naming corrected to `production` (see Decision).
+The project runs on the **free plan** until go-live. Scale-to-zero and the short history window are acceptable for development only: **upgrade to a paid plan and disable scale-to-zero on `production` before go-live** (M7 checklist). Branch naming corrected to `production` (see Decision). *The scale-to-zero requirement is superseded by the update below.*
+
+### Update 2026-11-29
+Production runs on the **Launch plan** with **scale-to-zero left ON** for now, **autoscaling 0.25–1 CU** and **7 days of history retention** (the point-in-time restore window). An always-on 0.25 CU compute costs about $20/month and only saves a few hundred milliseconds on the first message after an idle period. **Revisit when there is real traffic or a paying tenant.**
+
+- The first database request after an idle period waits for the compute to resume. `pool_pre_ping=True` replaces pooled connections that a suspend has closed.
+- Periodic database work now has a cost, because each run wakes the compute. `/healthz` does not query the database, so the container health check and uptime monitoring do not wake it. The pending-lead retry runs hourly for this reason (ADR-008).
 
 ### Consequences
 - No database server to operate; the API VM only runs `api` + `caddy`.
@@ -241,8 +247,8 @@ M1–M6 are done and the platform runs only locally. M7 puts the API at `https:/
 - **Secrets only in `/srv/bizvision-agents/.env`** on the server (mode 600), with **separate production keys**: Anthropic workspace `bizvision-agents-prod` with its own spend limit, own OpenAI and Resend keys, own `ADMIN_API_KEY`. Dev keys never go on the server. Template: `deploy/env.production.example` (names only).
 - **`/docs`, `/redoc`, `/openapi.json` are off** unless `ENABLE_DOCS=true` (local development).
 - **Host hardening**: non-root `deploy` user, key-only SSH, root login off, Hetzner cloud firewall (22, 80, 443/tcp, 443/udp for HTTP/3), unattended security upgrades with a 04:00 UTC reboot window. Docker-published ports bypass `ufw`, so the cloud firewall is the control; only Caddy publishes ports.
-- **Scheduling with systemd timers** (not cron): daily `bv cleanup`, 15-minute `bv leads notify-pending bizvision`, weekly `pg_dump` (`scripts/backup.sh`, PG16 client in Docker, 28-day retention, `/var/backups/bizvision`).
-- **Backups: Neon PITR on the paid plan plus the weekly on-server dump is enough for now.** There is no off-box copy yet; **add one (likely a Hetzner Storage Box) before the first paying customer tenant**, and before any tenant data other than BizVision's own is stored.
+- **Scheduling with systemd timers** (not cron): daily `bv cleanup`, hourly `bv leads notify-pending bizvision` (every 15 minutes until 2026-11-29: with Neon scale-to-zero on, ADR-001, that kept the compute awake about a third of the time, assuming the 5-minute suspend delay; hourly cuts it to about a twelfth. A lead email that failed all its immediate attempts can now wait about an hour for the retry; the lead itself is already stored), weekly `pg_dump` (`scripts/backup.sh`, PG16 client in Docker, 28-day retention, `/var/backups/bizvision`).
+- **Backups: Neon PITR on the paid plan (7-day history, ADR-001) plus the weekly on-server dump is enough for now.** There is no off-box copy yet; **add one (likely a Hetzner Storage Box) before the first paying customer tenant**, and before any tenant data other than BizVision's own is stored.
 - **Monitoring**: UptimeRobot (free) on `/healthz`.
 
 ### Consequences
