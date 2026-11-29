@@ -1,6 +1,6 @@
 import { ApiFailure, type Api, type ChatBody } from "../api";
 import { onColor, readableOnWhite, normalizeColor } from "../color";
-import { fmt, type Strings } from "../i18n";
+import { fmt, strings } from "../i18n";
 import { renderMarkdown } from "../markdown";
 import type { Session } from "../storage";
 import type { ChatMessage, Lang, WidgetConfig } from "../types";
@@ -12,7 +12,6 @@ export interface AppDeps {
   api: Api;
   config: WidgetConfig;
   lang: Lang;
-  t: Strings;
   position: "bottom-right" | "bottom-left";
   startOpen: boolean;
   session: Session;
@@ -23,23 +22,32 @@ export interface AppDeps {
 export interface App {
   open(): void;
   close(): void;
+  /** Re-label the whole widget in place; the conversation and typed input are kept. */
+  setLang(lang: Lang): void;
+  /** Hide or show launcher and panel without losing their state. */
+  setHidden(hidden: boolean): void;
 }
 
 const MOBILE_QUERY = "(max-width: 480px)";
 
 export function mountApp(d: AppDeps): App {
-  const { t, config, lang, root } = d;
+  const { config, root } = d;
+  let lang = d.lang;
+  let t = strings(lang);
   const messages: ChatMessage[] = d.session.thread();
   let streaming = false;
   let controller: AbortController | null = null;
   let lastUserText = "";
+  let liveReply: ChatMessage | null = null; // the answer being streamed, and its text node
+  let liveBody: HTMLElement | null = null;
+  let alertMessage: (() => string) | null = null; // a function, so it can be re-translated
 
   // ---------------------------------------------------------------- structure
   const primary = normalizeColor(config.primary_color);
   const style = el("style");
   style.textContent = d.css;
 
-  const launcherLabel = config.launcher_label[lang] ?? t.open;
+  const launcherText = el("span", { class: "launcher-label" });
   const launcher = el(
     "button",
     {
@@ -47,64 +55,45 @@ export function mountApp(d: AppDeps): App {
       class: "launcher",
       "aria-expanded": "false",
       "aria-controls": "bv-panel",
-      "aria-label": launcherLabel,
     },
     ICONS.bubble(),
-    el("span", { class: "launcher-label" }, launcherLabel),
+    launcherText,
   );
 
-  const newChat = el(
-    "button",
-    { type: "button", class: "icon-btn", "aria-label": t.new_chat, title: t.new_chat },
-    ICONS.restart(),
-  );
-  const closeBtn = el(
-    "button",
-    { type: "button", class: "icon-btn", "aria-label": t.close, title: t.close },
-    ICONS.close(),
-  );
-  const contactBtn = el("button", { type: "button", class: "contact-btn" }, t.contact);
+  const newChat = el("button", { type: "button", class: "icon-btn" }, ICONS.restart());
+  const closeBtn = el("button", { type: "button", class: "icon-btn" }, ICONS.close());
+  const contactBtn = el("button", { type: "button", class: "contact-btn" });
+  const subtitle = el("p");
+  const notice = document.createTextNode("");
 
   const header = el(
     "header",
     { class: "header" },
-    el(
-      "div",
-      { class: "heading" },
-      el("h2", { id: "bv-title" }, config.name),
-      el("p", {}, t.assistant_label),
-    ),
+    el("div", { class: "heading" }, el("h2", { id: "bv-title" }, config.name), subtitle),
     newChat,
     closeBtn,
   );
 
   const log = el("div", { class: "log", role: "log", "aria-label": config.name, tabindex: "0" });
-  const chips = el("div", { class: "chips", role: "group", "aria-label": t.starters });
+  const chips = el("div", { class: "chips", role: "group" });
   const alertBox = el("div", { class: "alert", role: "alert", hidden: true });
   const alertText = el("span");
-  const retryBtn = el("button", { type: "button", class: "btn-link" }, t.retry);
+  const retryBtn = el("button", { type: "button", class: "btn-link" });
   alertBox.append(alertText, retryBtn);
 
   const input = el("textarea", {
     id: "bv-input",
     class: "input",
     rows: "1",
-    placeholder: t.placeholder,
-    "aria-label": t.message_label,
     maxlength: String(config.max_message_chars),
     enterkeyhint: "send",
   });
   const counter = el("p", { class: "counter", hidden: true });
-  const sendBtn = el(
-    "button",
-    { type: "submit", class: "send", "aria-label": t.send, title: t.send },
-    ICONS.send(),
-  );
+  const sendBtn = el("button", { type: "submit", class: "send" }, ICONS.send());
   const composer = el("form", { class: "composer" }, input, sendBtn);
   const chatView = el("div", { class: "chat-view" }, log, chips, alertBox, counter, composer);
 
   const lead = createLeadForm({
-    t,
     config,
     lang,
     api: d.api,
@@ -126,7 +115,7 @@ export function mountApp(d: AppDeps): App {
     "section",
     { id: "bv-panel", class: "panel", role: "dialog", "aria-labelledby": "bv-title", hidden: true },
     header,
-    el("p", { class: "notice" }, t.ai_notice, contactBtn),
+    el("p", { class: "notice" }, notice, contactBtn),
     chatView,
     leadView,
   );
@@ -165,10 +154,16 @@ export function mountApp(d: AppDeps): App {
     log.scrollTop = log.scrollHeight;
   };
 
-  const setAlert = (text: string, retry: boolean) => {
-    alertText.textContent = text;
+  const setAlert = (message: (() => string) | null, retry: boolean) => {
+    alertMessage = message;
+    alertText.textContent = message?.() ?? "";
     retryBtn.hidden = !retry;
-    alertBox.hidden = text === "";
+    alertBox.hidden = message === null;
+  };
+
+  const label = (node: HTMLElement, text: string) => {
+    node.setAttribute("aria-label", text);
+    node.title = text;
   };
 
   const updateCounter = () => {
@@ -229,7 +224,12 @@ export function mountApp(d: AppDeps): App {
 
   function renderAll() {
     const stick = nearBottom();
-    log.replaceChildren(greeting(), ...messages.map((m) => bubble(m).node));
+    const nodes = messages.map((m) => {
+      const { node, body } = bubble(m, m === liveReply);
+      if (m === liveReply) liveBody = body;
+      return node;
+    });
+    log.replaceChildren(greeting(), ...nodes);
     renderChips();
     if (stick) toBottom();
   }
@@ -252,8 +252,7 @@ export function mountApp(d: AppDeps): App {
     streaming = on;
     input.disabled = false;
     sendBtn.replaceChildren(on ? ICONS.stop() : ICONS.send());
-    sendBtn.setAttribute("aria-label", on ? t.stop : t.send);
-    sendBtn.title = on ? t.stop : t.send;
+    label(sendBtn, on ? t.stop : t.send);
     sendBtn.type = on ? "button" : "submit";
     log.setAttribute("aria-busy", String(on));
   }
@@ -262,16 +261,15 @@ export function mountApp(d: AppDeps): App {
     const message = text.trim();
     if (!message || streaming) return;
     lastUserText = message;
-    setAlert("", false);
+    setAlert(null, false);
     messages.push({ role: "user", text: message, sources: [] });
     const reply: ChatMessage = { role: "assistant", text: "", sources: [] };
     messages.push(reply);
     input.value = "";
     autosize();
     updateCounter();
+    liveReply = reply;
     renderAll();
-    const { node, body } = bubble(reply, true);
-    log.append(node);
     toBottom();
 
     controller = new AbortController();
@@ -280,7 +278,7 @@ export function mountApp(d: AppDeps): App {
     const paint = () => {
       frame = 0;
       const stick = nearBottom();
-      body.replaceChildren(
+      liveBody?.replaceChildren(
         renderMarkdown(document, reply.text, reply.sources, { streaming: true }),
       );
       if (stick) toBottom();
@@ -292,7 +290,7 @@ export function mountApp(d: AppDeps): App {
       page_url: d.pageUrl(),
     };
     let failed: unknown = null;
-    let serverError = "";
+    let serverError: string | null = null;
     try {
       for await (const ev of d.api.streamChat(request, controller.signal)) {
         if (ev.type === "meta" && ev.conversationId) d.session.setConversationId(ev.conversationId);
@@ -301,30 +299,66 @@ export function mountApp(d: AppDeps): App {
           if (!frame) frame = requestAnimationFrame(paint);
         } else if (ev.type === "sources") reply.sources = ev.items;
         else if (ev.type === "lead_form") showLead();
-        else if (ev.type === "error") serverError = ev.message || t.err_unavailable;
+        else if (ev.type === "error") serverError = ev.message;
       }
     } catch (e) {
       if (!(e instanceof DOMException && e.name === "AbortError")) failed = e;
     } finally {
       if (frame) cancelAnimationFrame(frame);
       controller = null;
+      liveReply = null;
+      liveBody = null;
       setStreaming(false);
     }
 
-    const problem = serverError || (failed ? failureText(failed) : "");
+    const fromServer = serverError;
+    const problem =
+      fromServer !== null
+        ? () => fromServer || t.err_unavailable
+        : failed
+          ? () => failureText(failed)
+          : null;
     if (reply.text === "") {
       // Nothing to show (error, or the visitor stopped it at once): drop the empty reply.
       const i = messages.indexOf(reply);
       if (i >= 0) messages.splice(i, 1);
       if (problem) setAlert(problem, true);
     } else if (problem) {
-      reply.error = problem;
+      reply.error = problem();
     }
     persist();
     renderAll();
     if (reply.text)
       announce(fmt(t.answer_done, { text: reply.text.replace(/\[\d+(?:\s*,\s*\d+)*\]/g, "") }));
     input.focus();
+  }
+
+  // ---------------------------------------------------------------- language
+  function applyStrings() {
+    const launcherLabel = config.launcher_label[lang] ?? t.open;
+    launcher.setAttribute("aria-label", launcherLabel);
+    launcherText.textContent = launcherLabel;
+    subtitle.textContent = t.assistant_label;
+    notice.data = t.ai_notice;
+    contactBtn.textContent = t.contact;
+    label(newChat, t.new_chat);
+    label(closeBtn, t.close);
+    label(sendBtn, streaming ? t.stop : t.send);
+    chips.setAttribute("aria-label", t.starters);
+    retryBtn.textContent = t.retry;
+    input.setAttribute("placeholder", t.placeholder);
+    input.setAttribute("aria-label", t.message_label);
+    alertText.textContent = alertMessage?.() ?? "";
+    updateCounter();
+  }
+
+  function setLang(next: Lang) {
+    if (next === lang) return;
+    lang = next;
+    t = strings(next);
+    applyStrings();
+    lead.setLang(next);
+    renderAll();
   }
 
   // ---------------------------------------------------------------- views
@@ -367,7 +401,7 @@ export function mountApp(d: AppDeps): App {
   contactBtn.addEventListener("click", showLead);
   retryBtn.addEventListener("click", () => {
     const text = lastUserText;
-    setAlert("", false);
+    setAlert(null, false);
     // The failed turn left only the question: remove it so it is not shown twice.
     const last = messages[messages.length - 1];
     if (last?.role === "user" && last.text === text) messages.pop();
@@ -377,7 +411,7 @@ export function mountApp(d: AppDeps): App {
     controller?.abort();
     messages.length = 0;
     d.session.clear();
-    setAlert("", false);
+    setAlert(null, false);
     showChat(false);
     renderAll();
     input.focus();
@@ -437,8 +471,16 @@ export function mountApp(d: AppDeps): App {
   vv?.addEventListener("resize", syncViewport);
   vv?.addEventListener("scroll", syncViewport);
 
+  applyStrings();
   renderAll();
   if (d.startOpen) openPanel();
 
-  return { open: openPanel, close: closePanel };
+  return {
+    open: openPanel,
+    close: closePanel,
+    setLang,
+    setHidden: (hidden) => {
+      wrap.hidden = hidden;
+    },
+  };
 }

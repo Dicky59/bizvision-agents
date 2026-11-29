@@ -8,7 +8,6 @@ import { makeApi } from "./api";
 import { removeLegacyVisitorId, Session, sessionStore } from "./storage";
 import css from "./styles.css?inline";
 import type { Lang } from "./types";
-import { strings } from "./i18n";
 import { mountApp } from "./ui/app";
 
 declare global {
@@ -23,15 +22,13 @@ function findScript(): HTMLScriptElement | null {
   return document.querySelector<HTMLScriptElement>("script[data-tenant]");
 }
 
-function pickLang(requested: string | undefined, supported: Lang[], fallback: Lang): Lang {
-  const candidates = [requested, document.documentElement.lang];
-  for (const c of candidates) {
-    const base = c?.toLowerCase().split("-")[0];
-    const hit = supported.find((l) => l === base);
-    if (hit) return hit;
-  }
-  return fallback;
+function matchLang(tag: string | undefined, supported: Lang[]): Lang | undefined {
+  const base = tag?.toLowerCase().split("-")[0];
+  return supported.find((l) => l === base);
 }
+
+/** On <html>: while present (any value), the host page keeps the widget off screen. */
+const HIDDEN_ATTR = "data-bizvision-hidden";
 
 async function init(): Promise<void> {
   removeLegacyVisitorId(); // first: must happen even if the widget fails to load
@@ -55,7 +52,10 @@ async function init(): Promise<void> {
     return;
   }
 
-  const lang = pickLang(script.dataset.lang, config.languages, config.default_language);
+  // A usable data-lang pins the language; otherwise <html lang> is followed, also when it changes.
+  const pinned = matchLang(script.dataset.lang, config.languages);
+  const pageLang = () =>
+    matchLang(document.documentElement.lang, config.languages) ?? config.default_language;
   const requested = script.dataset.position;
   const position =
     requested === "bottom-left" || requested === "bottom-right"
@@ -68,17 +68,28 @@ async function init(): Promise<void> {
   host.id = "bizvision-widget";
   document.body.appendChild(host);
   const root = host.attachShadow({ mode: "open" });
-  mountApp({
+  const app = mountApp({
     root,
     api,
     config,
-    lang,
-    t: strings(lang),
+    lang: pinned ?? pageLang(),
     position,
     startOpen: script.dataset.open === "true",
     session: new Session(sessionStore, tenant),
     pageUrl: () => location.href.split("#")[0] ?? location.href,
     css,
+  });
+
+  // Client-side navigation does not reload this script: watch <html> instead.
+  const html = document.documentElement;
+  const followHost = () => {
+    if (!pinned) app.setLang(pageLang());
+    app.setHidden(html.hasAttribute(HIDDEN_ATTR));
+  };
+  followHost();
+  new MutationObserver(followHost).observe(html, {
+    attributes: true,
+    attributeFilter: ["lang", HIDDEN_ATTR],
   });
 }
 

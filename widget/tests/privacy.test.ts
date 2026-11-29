@@ -1,89 +1,25 @@
-/** Runs the real entry point and records every browser storage mutation it makes. */
+/** Browser storage: nothing is written before the visitor's first message (ADR-007). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CONFIG, CONVERSATION, sse } from "../e2e/mock";
+import { CONVERSATION } from "../e2e/mock";
 import { VISITOR_RE } from "../src/storage";
-
-let writes: string[];
-let local: Storage;
-let session: Storage;
-let chatBodies: Record<string, unknown>[];
-
-function recording(area: string, initial: Record<string, string> = {}): Storage {
-  const m = new Map(Object.entries(initial));
-  return {
-    getItem: (k) => m.get(k) ?? null,
-    setItem: (k, v) => {
-      writes.push(`${area} set ${k}`);
-      m.set(k, v);
-    },
-    removeItem: (k) => {
-      writes.push(`${area} remove ${k}`);
-      m.delete(k);
-    },
-    clear: () => {
-      writes.push(`${area} clear`);
-      m.clear();
-    },
-    key: (i) => [...m.keys()][i] ?? null,
-    get length() {
-      return m.size;
-    },
-  };
-}
+import {
+  chatBodies,
+  fillLeadForm,
+  leadBodies,
+  load,
+  local,
+  mounted,
+  query,
+  resetPage,
+  send,
+  session,
+  submit,
+  writes,
+} from "./harness";
 
 const CLEANUP = "local remove bv:visitor";
 
-async function load(legacy: Record<string, string> = {}, configStatus = 200): Promise<void> {
-  local = recording("local", legacy);
-  session = recording("session");
-  vi.stubGlobal("localStorage", local);
-  vi.stubGlobal("sessionStorage", session);
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    if (url.endsWith("/config")) return Response.json(CONFIG, { status: configStatus });
-    chatBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-    return new Response(
-      sse([
-        ["meta", { conversation_id: CONVERSATION }],
-        ["token", { text: "Hei" }],
-        ["done", { message_id: null }],
-      ]),
-    );
-  });
-  await import("../src/main");
-}
-
-function query<T extends Element = HTMLElement>(selector: string): T {
-  const node = document.getElementById("bizvision-widget")?.shadowRoot?.querySelector<T>(selector);
-  if (!node) throw new Error(`missing ${selector}`);
-  return node;
-}
-
-const mounted = () =>
-  vi.waitFor(() => {
-    query(".launcher");
-  });
-
-async function send(text: string, expected: number): Promise<void> {
-  query<HTMLTextAreaElement>("#bv-input").value = text;
-  query<HTMLFormElement>("form.composer").dispatchEvent(new Event("submit", { cancelable: true }));
-  await vi.waitFor(() => {
-    expect(chatBodies).toHaveLength(expected);
-    expect(query(".log").getAttribute("aria-busy")).toBe("false");
-  });
-}
-
-beforeEach(() => {
-  writes = [];
-  chatBodies = [];
-  vi.resetModules();
-  delete window.__bizvisionWidget;
-  const script = document.createElement("script");
-  script.type = "text/plain"; // only its data attributes matter; happy-dom must not load it
-  script.dataset.tenant = "acme";
-  script.dataset.api = "http://api.test";
-  document.body.replaceChildren(script);
-});
-
+beforeEach(() => void resetPage());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("browser storage privacy", () => {
@@ -132,8 +68,29 @@ describe("browser storage privacy", () => {
     expect(writes.filter((w) => w.startsWith("local"))).toEqual([CLEANUP]);
   });
 
+  it("stores nothing when the contact form is submitted before any message", async () => {
+    await load();
+    await mounted();
+    query(".launcher").click();
+    query(".contact-btn").click();
+    fillLeadForm();
+    submit("form.lead");
+    await vi.waitFor(() => expect(query(".log").textContent).toContain("Kiitos!"));
+    expect(leadBodies).toHaveLength(1);
+    expect(writes).toEqual([CLEANUP]);
+
+    // "Start over" only removes, and the form afterwards still stores nothing.
+    query(".header .icon-btn").click();
+    query(".contact-btn").click();
+    fillLeadForm();
+    submit("form.lead");
+    await vi.waitFor(() => expect(leadBodies).toHaveLength(2));
+    expect(writes.filter((w) => w.includes(" set "))).toEqual([]);
+    expect(local.length + session.length).toBe(0);
+  });
+
   it("removes the old localStorage key and leaves the host page's keys alone", async () => {
-    await load({ "bv:visitor": "old-visitor-id-1234", "host-key": "keep" });
+    await load({ legacy: { "bv:visitor": "old-visitor-id-1234", "host-key": "keep" } });
     await mounted();
     expect(local.getItem("bv:visitor")).toBeNull();
     expect(local.getItem("host-key")).toBe("keep");
@@ -141,7 +98,7 @@ describe("browser storage privacy", () => {
 
   it("removes the old key even when the configuration cannot be loaded", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    await load({ "bv:visitor": "old-visitor-id-1234" }, 500);
+    await load({ legacy: { "bv:visitor": "old-visitor-id-1234" }, configStatus: 500 });
     await vi.waitFor(() => expect(warn).toHaveBeenCalled());
     expect(local.getItem("bv:visitor")).toBeNull();
     expect(writes).toEqual([CLEANUP]);

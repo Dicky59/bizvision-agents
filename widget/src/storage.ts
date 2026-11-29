@@ -110,7 +110,9 @@ export class Session {
     }
   }
 
+  /** A no-op until the visitor has sent a message: nothing else may start storing. */
   saveThread(messages: ChatMessage[]): void {
+    if (!messages.some((m) => m.role === "user")) return;
     const settled = messages
       .slice(-MAX_THREAD)
       .map(({ role, text, sources }) => ({ role, text, sources }));

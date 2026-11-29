@@ -27,9 +27,9 @@
   "field_email": "Sähköposti",
   "field_phone": "Puhelin (valinnainen)",
   "field_message": "Viesti (valinnainen)",
-  "consent_pre": "Hyväksyn, että {company} käsittelee antamiani tietoja yhteydenottoa varten ",
+  "consent_pre": "Haluan, että minuun otetaan yhteyttä. Olen lukenut ",
   "consent_link": "tietosuojaselosteen",
-  "consent_post": " mukaisesti.",
+  "consent_post": ".",
   "submit": "Lähetä",
   "sending": "Lähetetään…",
   "cancel": "Takaisin keskusteluun",
@@ -37,7 +37,7 @@
   "lead_ok": "Kiitos! Olemme sinuun yhteydessä sähköpostitse.",
   "err_name": "Kirjoita nimesi.",
   "err_email": "Tarkista sähköpostiosoite.",
-  "err_consent": "Hyväksyntä vaaditaan, jotta voimme olla yhteydessä.",
+  "err_consent": "Rastita ruutu, jotta voimme ottaa sinuun yhteyttä.",
   "err_lead": "Lähetys epäonnistui. Tarkista tiedot ja yritä hetken kuluttua uudelleen.",
   "err_lead_rate": "Liian monta yhteydenottoa. Yritä myöhemmin uudelleen."
 }

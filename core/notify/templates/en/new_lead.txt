@@ -21,5 +21,5 @@ Conversation summary (latest messages):
 {% endfor %}
 {% endif %}
 
-Consent given: {{ consent }} (privacy notice {{ lead.privacy_notice_version }}).
+Contact requested: {{ consent }} (privacy notice {{ lead.privacy_notice_version }}).
 This message was sent automatically. Answer the visitor directly at {{ lead.email }}.

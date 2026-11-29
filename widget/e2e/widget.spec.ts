@@ -240,6 +240,29 @@ test("English page: language from the page, bottom-left position", async ({ page
   expect(box!.x).toBeLessThan(100);
 });
 
+test("follows <html lang> live, keeping the conversation", async ({ page }) => {
+  await mockApi(page);
+  await open(page);
+  await ask(page, "Hei");
+  await expect(page.locator(".msg-bot").last()).toContainText("SEO-palvelua");
+  await page.evaluate(() => (document.documentElement.lang = "en"));
+  await expect(page.locator("#bv-input")).toHaveAttribute("placeholder", "Type your question…");
+  await expect(page.locator(".contact-btn")).toHaveText("Contact us");
+  await expect(page.locator(".msg-user .body")).toHaveText("Hei");
+});
+
+test("data-bizvision-hidden on <html> hides the widget and removing it restores it", async ({
+  page,
+}) => {
+  await mockApi(page);
+  await page.goto("/");
+  await expect(page.locator(".launcher")).toBeVisible();
+  await page.evaluate(() => document.documentElement.setAttribute("data-bizvision-hidden", ""));
+  await expect(page.locator(".launcher")).toBeHidden();
+  await page.evaluate(() => document.documentElement.removeAttribute("data-bizvision-hidden"));
+  await expect(page.locator(".launcher")).toBeVisible();
+});
+
 test("no widget and no crash when the API is unreachable", async ({ page }) => {
   await page.route("http://localhost:8000/**", (route) => route.abort());
   await page.goto("/");

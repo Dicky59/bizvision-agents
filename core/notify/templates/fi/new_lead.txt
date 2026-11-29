@@ -21,5 +21,5 @@ Keskustelun tiivistelmä (viimeisimmät viestit):
 {% endfor %}
 {% endif %}
 
-Suostumus annettu: {{ consent }} (tietosuojaseloste {{ lead.privacy_notice_version }}).
+Yhteydenottopyyntö vahvistettu: {{ consent }} (tietosuojaseloste {{ lead.privacy_notice_version }}).
 Tämä viesti on lähetetty automaattisesti. Vastaa kävijälle suoraan osoitteeseen {{ lead.email }}.

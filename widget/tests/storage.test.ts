@@ -70,8 +70,22 @@ describe("Session", () => {
 
   it("does not persist transient error state", () => {
     const sess = new Session(makeStore(fake), "acme");
-    sess.saveThread([{ role: "assistant", text: "x", sources: [], error: "boom" }]);
-    expect(sess.thread()[0]).not.toHaveProperty("error");
+    sess.saveThread([
+      { role: "user", text: "q", sources: [] },
+      { role: "assistant", text: "x", sources: [], error: "boom" },
+    ]);
+    expect(sess.thread()[1]).not.toHaveProperty("error");
+  });
+
+  it("saves no thread without a user message", () => {
+    const backend = fake();
+    const sess = new Session(
+      makeStore(() => backend),
+      "acme",
+    );
+    sess.saveThread([{ role: "assistant", text: "Kiitos!", sources: [] }]);
+    expect(backend.getItem("bv:acme:thread")).toBeNull();
+    expect(sess.thread()).toEqual([]);
   });
 
   it("ignores garbage and keeps tenants apart", () => {
