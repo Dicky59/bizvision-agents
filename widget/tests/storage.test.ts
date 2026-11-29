@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_THREAD, Session, VISITOR_RE, makeStore, visitorId } from "../src/storage";
+import { MAX_THREAD, Session, VISITOR_RE, makeStore, removeLegacyVisitorId } from "../src/storage";
 import type { ChatMessage } from "../src/types";
 
 function broken(): Storage {
@@ -27,19 +27,15 @@ describe("storage fallbacks", () => {
     expect(s.get("a")).toBeNull();
   });
 
-  it("keeps one visitor id per store and it satisfies the API pattern", () => {
-    const s = makeStore(broken);
-    const id = visitorId(s);
+  it("keeps one visitor id when storage is blocked and it satisfies the API pattern", () => {
+    const sess = new Session(makeStore(broken), "acme");
+    const id = sess.visitorId();
     expect(VISITOR_RE.test(id)).toBe(true);
-    expect(visitorId(s)).toBe(id);
+    expect(sess.visitorId()).toBe(id);
   });
 
-  it("replaces a corrupted visitor id", () => {
-    const backend = fake();
-    backend.setItem("bv:visitor", "short");
-    const id = visitorId(makeStore(() => backend));
-    expect(id).not.toBe("short");
-    expect(VISITOR_RE.test(id)).toBe(true);
+  it("does not fail when the legacy cleanup cannot reach storage", () => {
+    expect(() => removeLegacyVisitorId(broken)).not.toThrow();
   });
 });
 
@@ -56,6 +52,20 @@ describe("Session", () => {
     const t = sess.thread();
     expect(t).toHaveLength(MAX_THREAD);
     expect(t.at(-1)?.text).toBe(`m${MAX_THREAD + 9}`);
+  });
+
+  it("keeps the visitor id across a new chat and replaces a corrupted one", () => {
+    const backend = fake();
+    backend.setItem("bv:acme:visitor", "short");
+    const sess = new Session(
+      makeStore(() => backend),
+      "acme",
+    );
+    const id = sess.visitorId();
+    expect(VISITOR_RE.test(id)).toBe(true);
+    sess.clear();
+    expect(sess.visitorId()).toBe(id);
+    expect(backend.getItem("bv:acme:visitor")).toBe(id);
   });
 
   it("does not persist transient error state", () => {

@@ -325,7 +325,7 @@ Auth: `Authorization: Bearer <ADMIN_API_KEY>`.
 - Streams answers via `fetch` + SSE parsing (not `EventSource`, since it's a POST). Renders markdown subset safely (bold, lists, links) — **no raw HTML injection**.
 - Answer text contains inline `[n]` citation markers (ADR-005); the widget renders them as links/footnotes matching the `sources` event and never shows raw markers.
 - Shows source links under answers; shows the lead form on `lead_form` events (name, email, phone optional, message, consent checkbox with privacy link, hidden honeypot).
-- `visitor_id` and the open conversation id stored in `localStorage`, wrapped in try/catch (falls back to memory).
+- Browser storage: **loading the page or opening the panel writes nothing.** `visitor_id` (random, anonymous, per tab) is created only when the first message is sent. It lives in `sessionStorage` next to the open conversation id and the visible thread, so all of it is gone when the tab closes. The widget stores nothing in `localStorage`; on load it removes the `bv:visitor` key that earlier versions wrote there. All storage access is wrapped in try/catch (falls back to memory).
 - Accessibility: keyboard navigable, focus trap in open panel, ARIA labels, respects `prefers-reduced-motion`, sufficient contrast with tenant colour.
 - Mobile: full-screen panel under 480 px width.
 - i18n strings in `src/i18n/fi.json` and `en.json`.

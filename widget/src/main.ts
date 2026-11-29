@@ -5,7 +5,7 @@
  */
 
 import { makeApi } from "./api";
-import { localStore, Session, sessionStore, visitorId } from "./storage";
+import { removeLegacyVisitorId, Session, sessionStore } from "./storage";
 import css from "./styles.css?inline";
 import type { Lang } from "./types";
 import { strings } from "./i18n";
@@ -34,6 +34,7 @@ function pickLang(requested: string | undefined, supported: Lang[], fallback: La
 }
 
 async function init(): Promise<void> {
+  removeLegacyVisitorId(); // first: must happen even if the widget fails to load
   if (window.__bizvisionWidget) return; // one widget per page, even if the tag is included twice
   const script = findScript();
   const tenant = script?.dataset.tenant;
@@ -76,7 +77,6 @@ async function init(): Promise<void> {
     position,
     startOpen: script.dataset.open === "true",
     session: new Session(sessionStore, tenant),
-    visitor: visitorId(localStore),
     pageUrl: () => location.href.split("#")[0] ?? location.href,
     css,
   });

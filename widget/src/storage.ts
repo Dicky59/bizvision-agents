@@ -48,22 +48,24 @@ export function newVisitorId(): string {
   return Array.from(bytes, (b) => ID_ALPHABET[b % 64]).join("");
 }
 
-/** Random and anonymous, per browser (localStorage): the same visitor keeps the same id. */
-export function visitorId(store: Store): string {
-  const key = "bv:visitor";
-  const existing = store.get(key);
-  if (existing && VISITOR_RE.test(existing)) return existing;
-  const id = newVisitorId();
-  store.set(key, id);
-  return id;
+/** Earlier versions kept a per-browser visitor id here and wrote it on every page load. */
+const LEGACY_VISITOR_KEY = "bv:visitor";
+
+/** Cleanup for returning visitors. Only ever removes, so it does not go through `Store`. */
+export function removeLegacyVisitorId(backend: () => Storage = () => window.localStorage): void {
+  try {
+    backend().removeItem(LEGACY_VISITOR_KEY);
+  } catch {
+    /* blocked storage: nothing we could have written either */
+  }
 }
 
 export const MAX_THREAD = 30;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * The visible thread and conversation id live in sessionStorage: they survive navigation within
- * the tab and are gone when the tab closes (ADR-007).
+ * The visitor id, conversation id and visible thread live in sessionStorage: they survive
+ * navigation within the tab and are gone when the tab closes (ADR-007).
  */
 export class Session {
   constructor(
@@ -73,6 +75,18 @@ export class Session {
 
   private key(name: string): string {
     return `bv:${this.tenant}:${name}`;
+  }
+
+  /**
+   * Random and anonymous, per tab. Created on first use, which writes to storage: call it only
+   * when sending a message.
+   */
+  visitorId(): string {
+    const existing = this.store.get(this.key("visitor"));
+    if (existing && VISITOR_RE.test(existing)) return existing;
+    const id = newVisitorId();
+    this.store.set(this.key("visitor"), id);
+    return id;
   }
 
   conversationId(): string | null {
@@ -129,5 +143,4 @@ function isMessage(m: unknown): m is ChatMessage {
   );
 }
 
-export const localStore = makeStore(() => window.localStorage);
 export const sessionStore = makeStore(() => window.sessionStorage);

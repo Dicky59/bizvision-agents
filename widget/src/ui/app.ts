@@ -16,7 +16,6 @@ export interface AppDeps {
   position: "bottom-right" | "bottom-left";
   startOpen: boolean;
   session: Session;
-  visitor: string;
   pageUrl: () => string;
   css: string;
 }
@@ -287,7 +286,7 @@ export function mountApp(d: AppDeps): App {
       if (stick) toBottom();
     };
     const request: ChatBody = {
-      visitor_id: d.visitor,
+      visitor_id: d.session.visitorId(),
       message,
       conversation_id: d.session.conversationId() ?? undefined,
       page_url: d.pageUrl(),
