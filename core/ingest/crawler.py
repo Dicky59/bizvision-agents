@@ -99,6 +99,8 @@ class Selector(Protocol):
     def in_scope(self, url: str) -> bool: ...
     def priority(self, url: str) -> float: ...  # higher is fetched earlier
     def reject(self, page: CrawledPage) -> str | None: ...
+    # a fetch that turned out to be a page already read; may narrow `in_scope`
+    def duplicate(self, page: CrawledPage) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -151,7 +153,8 @@ def normalize_url(url: str) -> str:
     return urlunsplit((scheme, netloc, path, parts.query, ""))
 
 
-_TRACKING_PARAMS = frozenset({"gclid", "fbclid", "msclkid"})
+# hsLang & co: added to internal links by HubSpot, the page is the same
+_TRACKING_PARAMS = frozenset({"gclid", "fbclid", "msclkid", "hslang", "_hsenc", "_hsmi"})
 
 
 def url_key(url: str) -> str:
@@ -182,6 +185,16 @@ def same_domain(a: str, b: str) -> bool:
 
 def _is_pdf_url(url: str) -> bool:
     return urlsplit(url).path.lower().endswith(".pdf")
+
+
+_ASSET_SUFFIXES = tuple(
+    ".jpg .jpeg .png .gif .webp .avif .svg .ico .bmp .tif .tiff .mp3 .mp4 .mov .webm .zip .gz "
+    ".doc .docx .xls .xlsx .ppt .pptx .odt .css .js .json .woff .woff2 .ics .vcf".split()
+)
+
+
+def _is_asset_url(url: str) -> bool:
+    return urlsplit(url).path.lower().endswith(_ASSET_SUFFIXES)
 
 
 def _looks_like_pdf(link: str) -> bool:
@@ -399,6 +412,8 @@ async def crawl(
             return False
         if opts.skip_pdfs and _is_pdf_url(url):
             return False
+        if opts.selector is not None and _is_asset_url(url):
+            return False  # image links would use up fetches
         return _allowed_by_patterns(url, config.include_patterns, config.exclude_patterns)
 
     async def fetch_xml(url: str) -> bytes | None:
@@ -601,6 +616,8 @@ async def crawl(
                         # same canonical page reached under another URL
                         if opts.selector is not None:
                             stats.skipped.append((item, "duplicate"))
+                            opts.selector.duplicate(item)
+                            queue[:] = [u for u in queue if opts.selector.in_scope(u)]
                         continue
                     emitted.update(same_as)
                     queued.update(same_as)  # never fetch these forms again

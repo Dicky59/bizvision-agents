@@ -211,5 +211,9 @@ async def crawl_site(
         failures=failures,
         timed_out=report.timed_out,
         elapsed_s=time.monotonic() - started,
-        skipped=[(page.url, reason) for page, reason in skipped],
+        # for a duplicate, the address that was fetched says more than the page it turned into
+        skipped=[
+            (page.requested_url if reason == "duplicate" else page.url, reason)
+            for page, reason in skipped
+        ],
     )

@@ -11,6 +11,9 @@ from core.ingest.crawler import CrawledPage, PageData, url_key
 
 MIN_PAGE_CHARS = 300  # of text without markup; less says nothing about the company
 MAX_ARTICLES = 1
+# after this many addresses of one directory redirected to pages already read, the rest of it
+# is not fetched (a card per employee, each leading to the contact page)
+_REDIRECTS_TO_GIVE_UP = 2
 
 _MENU_MIN_LINES = 3
 _MENU_LINE_SHARE = 0.6
@@ -45,10 +48,16 @@ _WANTED: tuple[tuple[float, tuple[str, ...]], ...] = (
     ),
     (1.0, ("hinn", "pricing", "price", "referenss", "asiakkaa", "toimiala", "kohde")),
 )
-_UNWANTED_PREFIXES = (
+# Notices that say nothing about the business. They are long, so they are not kept even when
+# there is a free slot: their text would crowd out the rest.
+_LEGAL_PREFIXES = (
+    ("tietosuoja", "privacy", "cookie", "eväste", "evaste", "integritet", "dataskydd")
+    + ("kayttoehdot", "käyttöehdot", "toimitusehdot", "terms", "rekisteriseloste")
+    + ("henkilotieto", "henkilötieto", "ilmoituskanava", "whistleblow")
+)
+_UNWANTED_PREFIXES = _LEGAL_PREFIXES + (
     ("blog", "uutis", "uutinen", "news", "ajankohtais", "artikkel", "article", "nyhet")
-    + ("tietosuoja", "privacy", "cookie", "eväste", "evaste", "integritet", "dataskydd")
-    + ("kayttoehdot", "käyttöehdot", "toimitusehdot", "terms", "rekry", "career", "tyopaik")
+    + ("rekry", "career", "tyopaik")
     + ("työpaik", "avoimet", "lediga", "login", "kirjaudu", "ostoskori", "checkout")
     + ("wp-content", "wp-json", "category", "kategoria", "author")
 )
@@ -69,6 +78,15 @@ def language_prefix(url: str) -> str | None:
     segments = _segments(url)
     match = _LANGUAGE_SEGMENT.fullmatch(segments[0]) if segments else None
     return match.group(1) if match else None
+
+
+def _directory(url: str) -> str | None:
+    """Host and parent path, or None for a top-level page."""
+    segments = _segments(url)
+    if len(segments) < 2:
+        return None
+    host = urlsplit(url).netloc.lower().removeprefix("www.")
+    return "/".join([host, *segments[:-1]])
 
 
 def _tokens(segment: str) -> list[str]:
@@ -119,6 +137,14 @@ def page_priority(url: str, *, in_nav: bool = False) -> float:
     return best - penalty
 
 
+def _is_legal(url: str) -> bool:
+    segments = _segments(url)
+    if not segments:
+        return False
+    last = segments[-1].rsplit(".", 1)[0]
+    return any(word.startswith(_LEGAL_PREFIXES) for word in [last, *_tokens(last)])
+
+
 def plain_line(line: str) -> str:
     """A line of extracted markdown without its markup."""
     return " ".join(_MARKUP.sub(" ", _LINE_PREFIX.sub("", line)).split())
@@ -146,6 +172,7 @@ class PageSelector:
         self._scope: tuple[str | None, bool] = (None, False)  # in force after the start pages
         self._nav: set[str] = set()  # keys of the links in the start pages' navigation
         self._articles = 0
+        self._redirected: dict[str, int] = {}  # directory -> redirects into pages already read
 
     def observe(self, url: str, final_url: str, page: PageData, *, is_start: bool) -> None:
         """Every parsed page, before its links are queued."""
@@ -174,12 +201,20 @@ class PageSelector:
             self._scope = (None, False)  # a wrong guess must not empty the site
 
     def in_scope(self, url: str) -> bool:
-        """Whether the address belongs to the language being read."""
+        """Whether the address is worth queuing: the language being read, and not in a
+        directory that only leads to pages already read."""
+        if self._redirected.get(_directory(url) or "", 0) >= _REDIRECTS_TO_GIVE_UP:
+            return False
         language, unprefixed_is_other = self._scope
         if language is None:
             return True
         prefix = language_prefix(url)
         return not unprefixed_is_other if prefix is None else prefix == language
+
+    def duplicate(self, page: CrawledPage) -> None:
+        directory = _directory(page.requested_url)
+        if directory and url_key(page.requested_url) != url_key(page.fetched_url):
+            self._redirected[directory] = self._redirected.get(directory, 0) + 1
 
     def priority(self, url: str) -> float:
         return page_priority(url, in_nav=url_key(url) in self._nav)
@@ -188,6 +223,8 @@ class PageSelector:
         """Why the page does not get a slot, or None to keep it."""
         if page.is_start:
             return None
+        if _is_legal(page.fetched_url):
+            return "legal"
         if _is_thin(page):
             return "thin"
         addresses = (page.url, page.fetched_url, page.requested_url)

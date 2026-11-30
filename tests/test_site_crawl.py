@@ -45,6 +45,7 @@ def paths(result: SiteCrawl) -> list[str]:
         ("/palvelut", "/palvelut/a/b/c"),
         ("/yritys", "/yritys?sivu=2"),
         ("/jokin", "/ajankohtaista/uutinen"),
+        ("/jokin", "/rekisteriseloste"),
         # slugs seen on a real site: keyword-stuffed campaign pages must not win the slots
         ("/palvelut", "/jasenedut/liittymat-ja-it-palvelut"),
         ("/yhteystiedot", "/jasenedut/20-alennusta-kaikista-tuotteista"),
@@ -368,6 +369,16 @@ async def test_thin_and_menu_pages_free_their_slot_for_other_pages() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "path", ["/rekisteriseloste", "/artikkelit/tietosuojaseloste-ios", "/ilmoituskanava", "/terms"]
+)
+async def test_legal_pages_get_no_slot_even_when_one_is_free(path: str) -> None:
+    routes: dict = {"/": html_page("Etusivu", links=(path,)), path: html_page("Seloste")}
+    result = await run_site(Site(routes).handler)
+    assert paths(result) == ["/"]
+    assert [reason for _, reason in result.skipped] == ["legal"]
+
+
 async def test_short_start_page_is_kept() -> None:
     result = await run_site(Site({"/": short_page("Firma", "Putkityot Tampereella.")}).handler)
     assert paths(result) == ["/"] and result.outcome == "ok"
@@ -400,6 +411,34 @@ async def test_failed_pages_do_not_use_up_slots_but_attempts_are_bounded() -> No
     )
     result = await run_site(site.handler, max_pages=3)
     assert paths(result) == ["/", "/a", "/b"]
+
+
+async def test_image_links_and_hubspot_parameters_cost_no_fetches() -> None:
+    links = ("/a.jpg", "/files/B.PNG", "/logo.svg", "/palvelut?hsLang=fi", "/?hsLang=fi")
+    site = Site(
+        {"/": html_page("Etusivu", links=("/palvelut", *links)), "/palvelut": html_page("P")}
+    )
+    await run_site(site.handler)
+    asked = [p for p in site.requests if p not in ("/robots.txt", "/sitemap.xml")]
+    assert asked == ["/", "/palvelut"]
+
+
+async def test_a_directory_that_only_redirects_to_a_read_page_is_given_up() -> None:
+    cards = tuple(f"/contacts/henkilo-{i}" for i in range(12))
+    asked: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        asked.append(path)
+        if path == "/":
+            return respond(html_page("Etusivu", links=("/yhteystiedot",), body_links=cards))
+        if path in cards:
+            return httpx.Response(301, headers={"location": "/yhteystiedot"})
+        return respond(html_page(path) if path == "/yhteystiedot" else None)
+
+    result = await run_site(handler)
+    assert sorted(paths(result)) == ["/", "/yhteystiedot"]
+    assert len([p for p in asked if p in cards]) <= 4  # at most the batch that revealed it
 
 
 # ---------------------------------------------------------------- one language
