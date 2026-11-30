@@ -2,6 +2,7 @@ import sys
 
 import typer
 
+from cli import assessment as assessment_cmd
 from cli import chat as chat_cmd
 from cli import evals as evals_cmd
 from cli import faq, leads, tenants
@@ -13,6 +14,7 @@ app = typer.Typer(help="BizVision agents admin CLI", no_args_is_help=True)
 app.add_typer(tenants.app, name="tenants")
 app.add_typer(faq.app, name="faq")
 app.add_typer(evals_cmd.app, name="evals")
+app.add_typer(assessment_cmd.app, name="assessment")
 app.add_typer(leads.app, name="leads")
 app.command("cleanup")(leads.cleanup)
 app.command("usage")(usage_cmd.usage)

@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from functools import partial
 
 import httpx
 import typer
@@ -21,7 +22,8 @@ from core.db.models import UsageEvent
 from core.embeddings.client import EmbeddingClient
 from core.embeddings.openai_provider import OpenAIEmbeddingProvider
 from core.ingest.crawler import DEFAULT_DELAY, make_client
-from core.ingest.safety import Resolver, system_resolver
+from core.ingest.crawler import make_client as _crawler_client
+from core.ingest.safety import VISITOR_PORTS, Resolver, system_resolver
 from core.llm.anthropic_provider import AnthropicProvider
 from core.llm.budget import BudgetGuard
 from core.llm.client import LLMClient
@@ -59,6 +61,10 @@ class Deps:
     delay: float
     make_llm: Callable[[SessionMaker], LLMClient] = _default_llm
     make_sender: Callable[[], EmailSender] = _default_sender
+    # For URLs typed by strangers: also restricted to ports 80/443.
+    make_visitor_client: Callable[[], httpx.AsyncClient] = partial(
+        _crawler_client, allowed_ports=VISITOR_PORTS
+    )
 
 
 def _default_embedder(sessionmaker: SessionMaker) -> EmbeddingClient:
