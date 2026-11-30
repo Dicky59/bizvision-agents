@@ -46,6 +46,7 @@ class CrawledPage:
     text: str
     language: str | None
     content_hash: str
+    is_start: bool = False  # reached through one of the configured start URLs
 
 
 @dataclass(frozen=True)
@@ -448,6 +449,7 @@ async def crawl(
                 text=page.text,
                 language=page.language,
                 content_hash=hashlib.sha256(page.text.encode("utf-8")).hexdigest(),
+                is_start=url in first_pages,
             )
         ]
 

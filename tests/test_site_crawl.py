@@ -45,6 +45,11 @@ def paths(result: SiteCrawl) -> list[str]:
         ("/palvelut", "/palvelut/a/b/c"),
         ("/yritys", "/yritys?sivu=2"),
         ("/jokin", "/ajankohtaista/uutinen"),
+        # slugs seen on a real site: keyword-stuffed campaign pages must not win the slots
+        ("/palvelut", "/jasenedut/liittymat-ja-it-palvelut"),
+        ("/yhteystiedot", "/jasenedut/20-alennusta-kaikista-tuotteista"),
+        ("/palvelut/kirjanpito", "/jasenedut/palveluopasilmoitus-20"),
+        ("/tietoa-meista", "/miksi-nettisivusi-ovat-hiljaa-vaikka-palvelusi-on-kunnossa"),
     ],
 )
 def test_page_priority_order(better: str, worse: str) -> None:
@@ -90,6 +95,16 @@ async def test_useful_pages_win_over_a_blog_heavy_sitemap() -> None:
     # homepage links count although there is a sitemap
     assert paths(result) == ["/", "/palvelut", "/meista", "/yhteystiedot"]
     assert result.outcome == "ok" and result.cacheable and not result.timed_out
+
+
+async def test_redirected_front_page_stays_first() -> None:
+    routes: dict = {
+        "/": httpx.Response(302, headers={"location": "/henkiloasiakkaat"}),
+        "/henkiloasiakkaat": html_page("Etusivu", links=("/palvelut",)),
+        "/palvelut": html_page("Palvelut"),
+    }
+    result = await run_site(Site(routes).handler)
+    assert paths(result) == ["/henkiloasiakkaat", "/palvelut"]
 
 
 async def test_submitted_deep_page_is_included() -> None:

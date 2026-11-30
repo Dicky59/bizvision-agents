@@ -49,6 +49,9 @@ SHARED_HOSTS = (
 )
 
 _BLOCKED_STATUSES = frozenset({401, 403, 429})
+_DEPTH_PENALTY = 1.5  # per path segment after the first
+_SECTION_SLUG_WORDS = 3
+_ARTICLE_SLUG_FACTOR = 0.3
 
 # (score, word prefixes), fi / en / sv
 _WANTED: tuple[tuple[float, tuple[str, ...]], ...] = (
@@ -105,18 +108,21 @@ def page_priority(url: str) -> float:
     segments = [s for s in unquote(parts.path).lower().split("/") if s]
     if not segments and not parts.query:
         return 100.0
-    words: list[str] = []
+    penalty = _DEPTH_PENALTY * max(0, len(segments) - 1) + (2.0 if parts.query else 0.0)
+    best = 0.0
     for segment in segments:
         segment = segment.rsplit(".", 1)[0] or segment  # drop .html / .php
-        words.append(segment)
-        words.extend(segment.replace("_", "-").split("-"))
-    penalty = 0.5 * max(0, len(segments) - 1) + (2.0 if parts.query else 0.0)
-    if any(w in _UNWANTED_WORDS or w.startswith(_UNWANTED_PREFIXES) for w in words):
-        return -10.0 - penalty
-    best = max(
-        (score for score, prefixes in _WANTED for w in words if w.startswith(prefixes)),
-        default=0.0,
-    )
+        tokens = segment.replace("_", "-").split("-")
+        words = [segment, *tokens]
+        if any(w in _UNWANTED_WORDS or w.startswith(_UNWANTED_PREFIXES) for w in words):
+            return -10.0 - penalty
+        # A section is named "palvelut" or "tietoa-meista". A long or numbered slug that mentions
+        # a keyword is an article or a campaign.
+        article = len(tokens) > _SECTION_SLUG_WORDS or any(t.isdigit() for t in tokens)
+        factor = _ARTICLE_SLUG_FACTOR if article else 1.0
+        for score, prefixes in _WANTED:
+            if any(w.startswith(prefixes) for w in words):
+                best = max(best, score * factor)
     return best - penalty
 
 
@@ -144,7 +150,7 @@ class SiteCrawl:
     cache_key: str
     domain: str
     outcome: Outcome
-    pages: list[SitePage]  # most useful first
+    pages: list[SitePage]  # front page / submitted page first, then by usefulness
     failures: list[CrawlFailure]
     timed_out: bool
     elapsed_s: float
@@ -195,19 +201,21 @@ async def crawl_site(
         adopt_redirect=lambda target: not is_shared_host(target),
     )
     report = CrawlReport()
-    pages: list[SitePage] = []
+    found: list[tuple[bool, SitePage]] = []  # (is a start page, page)
     failures: list[CrawlFailure] = []
     started = time.monotonic()
     async for item in crawl(
         config, client, resolver=resolver, delay=delay, report=report, options=options
     ):
         if isinstance(item, CrawledPage):
-            pages.append(
-                SitePage(item.url, item.title, item.language, item.text[:SITE_MAX_PAGE_CHARS])
-            )
+            page = SitePage(item.url, item.title, item.language, item.text[:SITE_MAX_PAGE_CHARS])
+            found.append((item.is_start, page))
         elif isinstance(item, CrawlFailure):
             failures.append(item)
-    pages.sort(key=lambda p: page_priority(p.url), reverse=True)
+    # A start page stays first even if it redirected to an address that ranks low
+    # (a front page that lives at /henkiloasiakkaat).
+    found.sort(key=lambda f: (f[0], page_priority(f[1].url)), reverse=True)
+    pages = [page for _, page in found]
     return SiteCrawl(
         url=submitted,
         cache_key=cache_key(submitted),
