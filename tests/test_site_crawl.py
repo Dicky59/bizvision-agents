@@ -512,6 +512,24 @@ async def test_deadline_keeps_what_was_fetched_and_is_not_cached() -> None:
     assert result.elapsed_s < 5
 
 
+@pytest.mark.parametrize(("loaded", "cacheable"), [(4, False), (5, True)])
+async def test_partial_crawl_is_cached_once_it_has_enough_pages(
+    loaded: int, cacheable: bool
+) -> None:
+    fast = tuple(f"/p{i}" for i in range(loaded - 1))
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/":
+            return respond(html_page("Etusivu", links=(*fast, "/hidas")))
+        if req.url.path == "/hidas":
+            await asyncio.sleep(30)
+        return respond(html_page(req.url.path) if req.url.path in fast else None)
+
+    result = await run_site(handler, deadline_s=1.5)
+    assert len(result.pages) == loaded
+    assert result.timed_out and result.outcome == "ok" and result.cacheable is cacheable
+
+
 async def test_slow_sitemap_does_not_consume_the_whole_deadline() -> None:
     async def handler(req: httpx.Request) -> httpx.Response:
         if req.url.path == "/sitemap.xml":

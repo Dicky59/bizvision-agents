@@ -34,6 +34,7 @@ SITE_DEADLINE_S = 25.0
 SITE_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 SITE_MAX_SITEMAPS = 5
 SITE_MAX_PAGE_CHARS = 8000
+SITE_MIN_CACHEABLE_PARTIAL = 5  # pages; fewer from a cut-off crawl are not worth keeping
 _MIN_CONFIDENT_PAGES = 3  # before they may correct the others' language
 
 Outcome = Literal["ok", "unreachable", "blocked", "robots_disallowed", "no_content"]
@@ -110,8 +111,10 @@ class SiteCrawl:
 
     @property
     def cacheable(self) -> bool:
-        """A failed, empty or cut-off crawl must not be reused for a week."""
-        return self.outcome == "ok" and not self.timed_out
+        """A failed or empty crawl must not be reused for a week, nor one the deadline cut off
+        before it had read enough. A slow site would otherwise never be cached."""
+        enough = len(self.pages) >= SITE_MIN_CACHEABLE_PARTIAL
+        return self.outcome == "ok" and (not self.timed_out or enough)
 
 
 def _outcome(pages: list[SitePage], failures: list[CrawlFailure], report: CrawlReport) -> Outcome:
