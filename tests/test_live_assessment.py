@@ -93,7 +93,7 @@ async def test_live_report_does_not_propose_what_the_company_has(
         if n == v.opportunity_number
     ]
     assert check.passed, "\n\n".join("\n".join(f) for f in flagged) or "no usable verdict"
-    assert result.cost_eur <= 0.10
+    assert result.cost_eur <= 0.15
 
 
 async def test_live_judge_catches_a_report_that_proposes_what_they_have(

@@ -4,6 +4,7 @@ import re
 from collections.abc import Sequence
 
 from agents.assessment import messages
+from agents.assessment.industries import MAX_HOURS_PER_OPPORTUNITY
 from agents.assessment.schemas import (
     DraftOpportunity,
     ExistingCapability,
@@ -70,8 +71,13 @@ def grounded_capabilities(profile: Profile, pages: Sequence[SitePage]) -> list[E
     return kept
 
 
+def capped_hours(low: float, high: float, cap: float) -> tuple[float, float]:
+    """The range held under the cap. One that lies wholly above it becomes half to full cap."""
+    return (low if low < cap else cap / 2), min(high, cap)
+
+
 def _opportunity(
-    draft: DraftOpportunity, crawled: dict[str, str], names: dict[str, str]
+    draft: DraftOpportunity, crawled: dict[str, str], names: dict[str, str], hour_cap: float
 ) -> Opportunity | None:
     evidence = list(dict.fromkeys(m for u in draft.evidence_urls if (m := _match(u, crawled))))
     name, why, how = map(
@@ -80,6 +86,7 @@ def _opportunity(
     low, high = draft.hours_per_week_min, draft.hours_per_week_max
     if not (evidence and name and why and how and 0 < low <= high <= MAX_HOURS_PER_WEEK):
         return None
+    low, high = capped_hours(low, high, hour_cap)
     return Opportunity(
         process_name=name,
         why_time_consuming=why,
@@ -103,15 +110,17 @@ def build_report(
     pages: Sequence[SitePage],
     config: AssessmentConfig,
     language: Lang,
+    company_size: str,
 ) -> Report | None:
     """None if fewer than three opportunities hold up."""
     crawled = _crawled(pages)
     names = {p.id: p.name[language] for p in config.packages}
+    cap = MAX_HOURS_PER_OPPORTUNITY[company_size]
     # (the model's 1-based number, the opportunity)
     kept = [
         (number, o)
         for number, d in enumerate(draft.opportunities, 1)
-        if (o := _opportunity(d, crawled, names)) is not None
+        if (o := _opportunity(d, crawled, names, cap)) is not None
     ][:MAX_OPPORTUNITIES]
     if len(kept) < MIN_OPPORTUNITIES:
         return None

@@ -31,6 +31,7 @@ def sample_report() -> Report:
         pages(),
         assessment_config(),
         "fi",
+        "5-19",
     )
     assert report is not None
     return report

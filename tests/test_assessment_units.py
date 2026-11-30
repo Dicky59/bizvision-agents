@@ -3,6 +3,7 @@
 import pytest
 
 from agents.assessment import inputs, validate
+from agents.assessment.industries import COMPANY_SIZES, MAX_HOURS_PER_OPPORTUNITY
 from agents.assessment.schemas import Opportunities, Profile
 from core.ingest.site_crawl import SitePage
 from tests.assessment_helpers import (
@@ -15,13 +16,14 @@ from tests.assessment_helpers import (
 )
 
 
-def report(items: list, *, start: int = 1, profile: str | None = None):
+def report(items: list, *, start: int = 1, profile: str | None = None, size: str = "250+"):
     return validate.build_report(
         Profile.model_validate_json(profile or profile_json()),
         Opportunities.model_validate_json(opportunities_json(items, start=start)),
         pages(),
         assessment_config(),
         "fi",
+        size,
     )
 
 
@@ -61,6 +63,32 @@ def test_evidence_must_be_a_crawled_page_and_gets_its_address() -> None:
 )
 def test_broken_opportunities_are_dropped(patch: dict) -> None:
     assert report([opportunity(1, **patch), opportunity(2), opportunity(3)]) is None
+
+
+@pytest.mark.parametrize(
+    ("size", "low", "high", "expected"),
+    [
+        ("1-4", 2, 8, (2, 5)),
+        ("5-19", 2, 18, (2, 10)),
+        ("20-49", 10, 35, (10, 15)),
+        ("50-249", 3, 9, (3, 9)),
+        ("250+", 10, 40, (10, 40)),
+        ("1-4", 10, 35, (2.5, 5)),  # wholly above the cap
+        ("1-4", 5, 6, (2.5, 5)),
+    ],
+)
+def test_hours_are_capped_by_the_forms_company_size(
+    size: str, low: float, high: float, expected: tuple[float, float]
+) -> None:
+    items = [opportunity(n, hours_per_week_min=low, hours_per_week_max=high) for n in (1, 2, 3)]
+    r = report(items, size=size)
+    assert r is not None
+    first = r.opportunities[0]
+    assert (first.hours_per_week_min, first.hours_per_week_max) == expected
+
+
+def test_every_company_size_has_a_cap() -> None:
+    assert tuple(MAX_HOURS_PER_OPPORTUNITY) == COMPANY_SIZES
 
 
 def test_at_most_five_and_start_falls_back_when_its_target_is_gone() -> None:
@@ -131,6 +159,8 @@ def test_site_text_cannot_close_or_fake_our_blocks() -> None:
 
 
 def test_prompts_render_and_name_the_language() -> None:
+    values = {"language_name": "Finnish", "company_size": "1-4", "max_hours": "5"}
     for name in ("profile", "opportunities"):
-        text = inputs.render(name, language_name="Finnish")
+        text = inputs.render(name, **values)
         assert "Finnish" in text and "{language_name}" not in text
+        assert "{company_size}" not in text and "{max_hours}" not in text

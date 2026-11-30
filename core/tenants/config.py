@@ -98,7 +98,7 @@ class AssessmentConfig(_Strict):
     concurrent jobs are enforced by the API and job runner (milestone A4)."""
 
     enabled: bool = True
-    model: str = "claude-haiku-5-5"
+    model: str = "claude-sonnet-5-5"  # both pipeline steps
     max_pages: int = Field(default=10, ge=1, le=10)
     # assessment_* operations only; limits.monthly_budget_eur applies on top
     monthly_budget_eur: float = Field(default=15, ge=0)

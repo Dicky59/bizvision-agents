@@ -122,11 +122,14 @@ async def test_ready_stores_result_preview_cost_and_usage(
     assert float(row.cost_eur) == pytest.approx(sum(float(u.cost_eur) for u in usage))
     assert result.cost_eur == pytest.approx(float(row.cost_eur)) and result.cost_eur > 0
     profile_call, opportunities_call = provider.calls
-    assert all(c["output_schema"] and c["model"] == "claude-haiku-5-5" for c in provider.calls)
+    assert all(c["output_schema"] and c["model"] == "claude-sonnet-5-5" for c in provider.calls)
     form = profile_call["messages"][0].content
     assert form.count("</visitor>") == 1
     sent = opportunities_call["messages"][0].content
     already = sent.split("<already_has>")[1].split("</already_has>")[0]
+    # the size typed into the form sets the hour cap the model is told
+    assert "1-4 employees" in opportunities_call["system"]
+    assert "at most 5;" in opportunities_call["system"]
     assert "Verkkoajanvaraus" in already and "<packages>" in sent
 
 

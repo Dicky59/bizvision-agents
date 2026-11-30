@@ -4,6 +4,7 @@ import logging
 from collections.abc import Sequence
 
 from agents.assessment import inputs, validate
+from agents.assessment.industries import MAX_HOURS_PER_OPPORTUNITY
 from agents.assessment.llm_call import CallContext, InvalidOutput, structured_call
 from agents.assessment.schemas import Opportunities, Profile, Report
 from core.ingest.site_crawl import SitePage
@@ -12,8 +13,8 @@ from core.tenants.config import AssessmentConfig, Lang
 log = logging.getLogger(__name__)
 
 ATTEMPTS = 2  # one retry
-PROFILE_MAX_TOKENS = 3000
-OPPORTUNITIES_MAX_TOKENS = 5000
+PROFILE_MAX_TOKENS = 5000
+OPPORTUNITIES_MAX_TOKENS = 6000
 
 
 async def profile_company(
@@ -53,7 +54,12 @@ async def write_report(
 ) -> Report | None:
     """None: two attempts and fewer than three opportunities that hold up. Raises InvalidOutput
     if no attempt gave a readable reply at all."""
-    system = inputs.render("opportunities", language_name=inputs.LANGUAGE_NAMES[language])
+    system = inputs.render(
+        "opportunities",
+        language_name=inputs.LANGUAGE_NAMES[language],
+        company_size=visitor.company_size,
+        max_hours=f"{MAX_HOURS_PER_OPPORTUNITY[visitor.company_size]:g}",
+    )
     already_has = [
         c.model_dump(include={"what", "kind", "offered_to_customers", "quote"})
         for c in profile.existing_digital
@@ -84,7 +90,9 @@ async def write_report(
             last_error = e
             continue
         readable = True
-        report = validate.build_report(profile, draft, pages, config, language)
+        report = validate.build_report(
+            profile, draft, pages, config, language, visitor.company_size
+        )
         if report is not None:
             return report
         log.warning("assessment %s attempt %d: too few valid", ctx.assessment_id, attempt)

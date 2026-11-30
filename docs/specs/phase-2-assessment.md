@@ -95,10 +95,10 @@ agents/assessment/  (pipeline, prompts, schemas)
    - **Cache:** reuse extracted text for 7 days, keyed by the **normalised start URL** (host without `www.`, plus path and query) — never by domain alone, because unrelated companies share domains (`facebook.com/…`, `sites.google.com/view/…`). Failed and empty crawls are not cached. A deadline-truncated crawl is cached only if it has at least 5 pages (a slow site would otherwise never be cached); it goes through the pipeline like any other. A crawl made with a smaller page limit is not reused for a larger one.
 4. **Profile** (LLM, structured JSON): company name, a 2–3 sentence summary, customers, offering, signals of manual work, contact channels, languages, locations, content sufficiency flag, and **`existing_digital`**: what the company already has (own software, online services, self-service, integrations, automation), each with an evidence URL and a verbatim quote. Entries whose quote is not on the site are dropped. The page text sent to the model is capped at 24,000 characters per call, shared so that short pages stay whole. The extracted text usually loses forms and chat widgets, and the model is told so.
 5. **Opportunities** (LLM, structured JSON per §3), conditioned on profile + industry + size + "what takes time" + the tenant's package catalogue (config). `existing_digital` is passed as an explicit list of things **not to propose**; extending one is allowed only if the text names it and says what is new.
-6. **Validate** the JSON (schema), drop opportunities without evidence URLs that exist in the crawl, cap at 5. If fewer than 3 remain, retry once, then fall back to "insufficient". An existing URL does not prove grounding; the evals judge that.
+6. **Validate** the JSON (schema), drop opportunities without evidence URLs that exist in the crawl, cap at 5, and **cap each opportunity's hours by the form's company size** (1–4: 5 h/week, 5–19: 10, 20–49: 15, 50–249: 25, 250+: 40); the prompt says the form's size wins over anything the site claims. If fewer than 3 remain, retry once, then fall back to "insufficient". An existing URL does not prove grounding; the evals judge that.
 7. **Store** result; status `ready`.
 
-Model: evaluate Haiku vs Sonnet on the eval set (§9) and pick on quality first, then cost/latency. Structured output uses `output_config.format` (ADR-012), not forced tool use. All calls go through `core/llm` (tenant and assessment budgets + usage per tenant and per assessment, operation names `assessment_profile`, `assessment_opportunities`).
+Model: **Sonnet (`claude-sonnet-5-5`) for both steps** (decided 2026-11-30; no model comparison in A3). Structured output uses `output_config.format` (ADR-012), not forced tool use. All calls go through `core/llm` (tenant and assessment budgets + usage per tenant and per assessment, operation names `assessment_profile`, `assessment_opportunities`).
 
 Prompts in `agents/assessment/prompts/` (rule 4). Crawled content is untrusted data (rule 5): delimit it, neutralise the delimiter tags inside it (ADR-005), instruct the model to ignore instructions in it, and add injection cases to the evals. Report text is rendered as plain text, and model-written URLs are not shown: the only links are validated evidence URLs and configured ones.
 
@@ -118,7 +118,7 @@ Tenant isolation rules apply to `assessments` (rule 2).
 ```yaml
 assessment:
   enabled: true
-  model: claude-haiku-5-5            # decided by evals
+  model: claude-sonnet-5-5           # both pipeline steps (decided 2026-11-30)
   max_pages: 10
   monthly_budget_eur: 15             # assessment_* operations only
   daily_cap: 20                      # per tenant per day, counted from the database
@@ -148,7 +148,7 @@ For `bizvision`, the overall `limits.monthly_budget_eur` rises from 30 to **45**
 - **Rate limits:** per IP (3/h, 10/day, in-memory limiter as for chat, ADR-006), also on unlock. Per tenant: daily cap **counted from the database** (it survives restarts), the assessment monthly budget and the overall monthly budget. At most 2 concurrent jobs (the 60 s budget cache lets parallel jobs overshoot slightly).
 - **Mail abuse** (ADR-009): anyone can type any address, so mail to visitors is fixed text + link only, limited per recipient (1/24 h, 3/30 d, from the database), and the reminder requires an opened email link.
 - **Captcha:** not at launch (consistent with the chat decision). If abuse appears, add Cloudflare Turnstile to the form + API. Design the API so a token field can be added without breaking the site.
-- **Cost target:** ≤ EUR 0.10 per assessment; log it per assessment (`cost_eur`) and show totals in `bv usage`.
+- **Cost target:** ≤ EUR 0.15 per assessment (raised from 0.10 when Sonnet was chosen); log it per assessment (`cost_eur`) and show totals in `bv usage`.
 - **Crawling third-party sites:** only the URL the visitor submits; identifiable user agent (existing BizVisionBot, info page in §10); robots.txt respected; no crawling of private IP space (SSRF guard with IP pinning).
 - **Retention:** unlocked report + stored result `report_retention_days` (90); never-unlocked 7 days; crawl cache 7 days; lead per existing lead retention (365); `bv cleanup` covers all.
 - **No IPs or tokens in logs** (ADR-008) — includes the assessment endpoints.
@@ -168,7 +168,7 @@ Evals run on **frozen snapshots**, so a changing live site does not change the r
 
 Scoring per report:
 - **Automatic:** schema valid; 3–5 opportunities; every evidence URL exists in the crawl; no euro amounts; language correct; insufficient cases detected; injections ignored.
-- **Existing capabilities (LLM judge, in place since A2):** the report proposes nothing the company already has (`evals/assessment/checks.py`; synthetic cases committed, real ones local). Borderline cases (automating a step on top of an existing tool) need the owner's line in A3.
+- **Existing capabilities (LLM judge, in place since A2):** the report proposes nothing the company already has (`evals/assessment/checks.py`; synthetic cases committed, real ones local). The line (decided 2026-11-30): AI processing on top of an existing tool is allowed if it names the tool and the new step; a chat assistant where a quote, contact or booking form exists is a repeat unless the report states a clear gain over the form.
 - **LLM judge (rubric):** specificity to the company (not generic), plausibility of time ranges (and that they read as estimates), correct package mapping, no invented facts.
 - **Human review:** Pekka reads every report of the first full run and marks good / acceptable / bad. Launch bar: ≥ 80 % good, 0 bad on invented facts.
 
@@ -189,7 +189,7 @@ Scoring per report:
 
 - **A1 — Data + crawl:** SSRF IP pinning and visitor-URL checks, crawler options (deadline, priority, limits, outcomes), migration, crawl cache, assessment repository (tenant isolation tests), retention and erasure, `bv assessment crawl --url` (dry run: no database, no API keys).
 - **A2 — Pipeline:** `assessment:` config block, structured output in `core/llm`, per-assessment usage, assessment budget, profile + opportunities prompts, schemas, validation, insufficient path, `bv assessment run`.
-- **A3 — Evals:** eval set, runner, Haiku vs Sonnet comparison; **owner reviews reports and tunes prompts**. Gate: launch bar met.
+- **A3 — Evals:** eval set, runner, frozen snapshots, detected site features (forms, chat and booking widgets); evaluate Sonnet's quality (no model comparison); **owner reviews reports and tunes prompts**. Gate: launch bar met.
 - **A4 — API + jobs:** endpoints (including the token-only lookup), background runner (2 concurrent, restart recovery), polling, unlock and gating, rate limits, DB-counted daily cap and recipient limits, token handling, CORS changes, admin listing.
 - **A5 — Emails:** report email, lead notification, reminder job, unsubscribe. `notify-pending` and lead notification must dispatch by `source` (today they assume chat leads). Unsubscribe uses a confirm page with POST, because mail scanners follow GET links; consider `List-Unsubscribe` headers.
 - **A6 — Site + go-live:** site pages, bot info page and privacy notice (bizvision repo), run the migration on a Neon branch first (ADR-001), deploy, smoke tests (extend `scripts/smoke.sh`), real-device check.
@@ -197,6 +197,6 @@ Scoring per report:
 ## 12. Open questions (decide before or during the milestone noted)
 
 1. ~~**A2:** Industry list for the form select.~~ Decided 2026-11-30: `agents/assessment/industries.py` (13 industries + "other", no free text).
-2. **A3:** Haiku vs Sonnet — decided on eval quality.
+2. ~~**A3:** Haiku vs Sonnet.~~ Decided 2026-11-30: Sonnet.
 3. **A5:** Reminder scheduling. Proposal: a systemd timer, run together with the hourly `notify-pending` job so Neon wakes once (ADR-001, ADR-008).
 4. **A6:** Whether to add the assessment to the header nav or only as CTAs.

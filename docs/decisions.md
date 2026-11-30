@@ -361,3 +361,10 @@ Dry runs on real company sites showed the A1 crawler spending its few slots badl
 - Measured on 2026-11-30: about EUR 0.003–0.005 per assessment on Haiku. One Sonnet run cost EUR 0.116, **above the EUR 0.10 target** (Finnish takes more tokens than estimated). If A3 picks Sonnet, lower the 24,000-character cap or revisit the target.
 - The existing-capability judge is not stable on borderline extensions: over five live runs, one synthetic case passed three times.
 
+### Update 2026-11-30: model, cost target, repeats, hours
+- **Sonnet (`claude-sonnet-5-5`) for both steps**, the config default. In the first reports it wrote clearly more specifically than Haiku. The cost target is **EUR 0.15** per report (was 0.10). No model comparison in A3.
+- At that target the 15 EUR monthly assessment budget covers about 100 reports, and the daily cap of 20 could use it up in five days.
+- **Repeats:** AI processing on top of an existing tool is allowed if it names the tool and the new step. A chat assistant where a quote, contact or booking form exists is a repeat unless the report states a clear gain over the form. Both the prompt and the judge say so.
+- **Hours** are capped per opportunity by the form's company size (1–4: 5 h/week, 5–19: 10, 20–49: 15, 50–249: 25, 250+: 40): Sonnet had scaled estimates from a client count on the site. A range wholly above the cap becomes half of it to the cap. The cap is per opportunity, not for their sum.
+- Token limits raised (profile 5000, opportunities 6000): a Sonnet profile had used 2709 of 3000.
+

@@ -188,7 +188,7 @@ def test_run_prints_the_report_and_usage_shows_its_cost(
     assert "Status: ready   pages: 2   cost: EUR 0.0" in r.output
     usage = runner.invoke(app, ["usage", slug]).output
     assert "assessment_opportunities" in usage
-    assert "Assessment: EUR 0.00" in usage and "of EUR 15.00 budget" in usage
+    assert "Assessment: EUR 0.0129" in usage and "of EUR 15.00 budget" in usage
 
 
 def test_run_json_and_failure_exit_code(

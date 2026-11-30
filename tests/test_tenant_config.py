@@ -68,6 +68,7 @@ def test_bizvision_assessment_block_and_budgets() -> None:
     assert a is not None
     assert (cfg.limits.monthly_budget_eur, a.monthly_budget_eur) == (45, 15)
     assert (a.daily_cap, a.max_concurrent_jobs, a.max_pages) == (20, 2, 10)
+    assert a.model == "claude-sonnet-5-5"
     assert [p.id for p in a.packages] == ["assistant", "email_agent", "reporting", "custom"]
     texts = " ".join(t for p in a.packages for t in [*p.name.values(), *p.summary.values()])
     assert "€" not in texts and "EUR" not in texts
