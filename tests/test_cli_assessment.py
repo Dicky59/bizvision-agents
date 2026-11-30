@@ -39,8 +39,9 @@ def invoke(monkeypatch: pytest.MonkeyPatch, site: Site, *args: str) -> Result:
 def test_prints_pages_in_priority_order(monkeypatch: pytest.MonkeyPatch) -> None:
     site = Site(
         {
-            "/": html_page("Etusivu", links=("/blogi", "/palvelut")),
+            "/": html_page("Etusivu", links=("/blogi", "/kampanja", "/palvelut")),
             "/blogi": html_page("Blogi"),
+            "/kampanja": html_page("Kampanja"),
             "/palvelut": html_page("Palvelut"),
         }
     )
@@ -49,8 +50,9 @@ def test_prints_pages_in_priority_order(monkeypatch: pytest.MonkeyPatch) -> None
     assert "URL:       https://example.com/" in r.output
     assert "Cache key: example.com/" in r.output
     assert r.output.index("[2] https://example.com/palvelut") < r.output.index(
-        "[3] https://example.com/blogi"
+        "[3] https://example.com/kampanja"
     )
+    assert "[skipped: listing] https://example.com/blogi" in r.output
     assert "title: Palvelut" in r.output and "language: fi" in r.output
     assert "Outcome: ok   pages: 3" in r.output and "Cacheable: yes" in r.output
 

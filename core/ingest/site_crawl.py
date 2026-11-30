@@ -34,6 +34,7 @@ SITE_DEADLINE_S = 25.0
 SITE_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 SITE_MAX_SITEMAPS = 5
 SITE_MAX_PAGE_CHARS = 8000
+SITE_MAX_ARTICLE_CHARS = 2000  # a sample: an article says little about the company
 SITE_MIN_CACHEABLE_PARTIAL = 5  # pages; fewer from a cut-off crawl are not worth keeping
 _MIN_CONFIDENT_PAGES = 3  # before they may correct the others' language
 
@@ -198,7 +199,15 @@ async def crawl_site(
     # A start page stays first even if it redirected to an address that ranks low
     # (a front page that lives at /henkiloasiakkaat).
     found.sort(key=lambda p: (p.is_start, selector.priority(p.url)), reverse=True)
-    pages = [SitePage(p.url, p.title, p.language, p.text[:SITE_MAX_PAGE_CHARS]) for p in found]
+    pages = [
+        SitePage(
+            p.url,
+            p.title,
+            p.language,
+            p.text[: SITE_MAX_ARTICLE_CHARS if selector.is_article(p) else SITE_MAX_PAGE_CHARS],
+        )
+        for p in found
+    ]
     pages = _settle_languages(pages)
     # another form of a page we did read may have failed: that page is not missing
     failures = [f for f in failures if url_key(f.url) not in read]

@@ -55,6 +55,14 @@ _LEGAL_PREFIXES = (
     + ("kayttoehdot", "käyttöehdot", "toimitusehdot", "terms", "rekisteriseloste")
     + ("henkilotieto", "henkilötieto", "ilmoituskanava", "whistleblow")
 )
+# How customers reach the company (form, booking, chat, phone, email) matters to the report, so a
+# contact page is kept however short it is.
+_CONTACT_PREFIXES = ("yhteys", "yhteyd", "yhteyt", "contact", "kontakt")
+# The index page of a blog or news section: teasers, rarely anything about the company.
+_LISTING_SLUGS = frozenset(
+    "blogi blogit blog blogs artikkelit artikkeli articles uutiset uutishuone news newsroom "
+    "ajankohtaista ajankohtaiset tiedotteet nyheter aktuellt artiklar blogg bloggen".split()
+)
 _UNWANTED_PREFIXES = _LEGAL_PREFIXES + (
     ("blog", "uutis", "uutinen", "news", "ajankohtais", "artikkel", "article", "nyhet")
     + ("rekry", "career", "tyopaik")
@@ -137,12 +145,15 @@ def page_priority(url: str, *, in_nav: bool = False) -> float:
     return best - penalty
 
 
-def _is_legal(url: str) -> bool:
+def _slug(url: str) -> str:
+    """The last path segment without a file extension ('' for the root)."""
     segments = _segments(url)
-    if not segments:
-        return False
-    last = segments[-1].rsplit(".", 1)[0]
-    return any(word.startswith(_LEGAL_PREFIXES) for word in [last, *_tokens(last)])
+    return (segments[-1].rsplit(".", 1)[0] or segments[-1]) if segments else ""
+
+
+def _slug_starts(url: str, prefixes: tuple[str, ...]) -> bool:
+    slug = _slug(url)
+    return bool(slug) and any(word.startswith(prefixes) for word in [slug, *_tokens(slug)])
 
 
 def plain_line(line: str) -> str:
@@ -171,7 +182,7 @@ class PageSelector:
         self._other_scope: tuple[str | None, bool] | None = None
         self._scope: tuple[str | None, bool] = (None, False)  # in force after the start pages
         self._nav: set[str] = set()  # keys of the links in the start pages' navigation
-        self._articles = 0
+        self._articles: set[str] = set()  # keys of the article pages given a slot
         self._redirected: dict[str, int] = {}  # directory -> redirects into pages already read
 
     def observe(self, url: str, final_url: str, page: PageData, *, is_start: bool) -> None:
@@ -223,8 +234,12 @@ class PageSelector:
         """Why the page does not get a slot, or None to keep it."""
         if page.is_start:
             return None
-        if _is_legal(page.fetched_url):
+        if _slug_starts(page.fetched_url, _LEGAL_PREFIXES):
             return "legal"
+        if _slug_starts(page.fetched_url, _CONTACT_PREFIXES):
+            return None
+        if _slug(page.fetched_url) in _LISTING_SLUGS:
+            return "listing"
         if _is_thin(page):
             return "thin"
         addresses = (page.url, page.fetched_url, page.requested_url)
@@ -235,7 +250,11 @@ class PageSelector:
             or _article_title(page.title)
             or page.schema_types & _ARTICLE_TYPES
         ):
-            if self._articles >= MAX_ARTICLES:
+            if len(self._articles) >= MAX_ARTICLES:
                 return "article"
-            self._articles += 1
+            self._articles.add(url_key(page.url))
         return None
+
+    def is_article(self, page: CrawledPage) -> bool:
+        """Whether the page was kept as the crawl's article."""
+        return url_key(page.url) in self._articles

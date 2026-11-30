@@ -342,6 +342,47 @@ async def test_only_one_article_gets_a_slot(path: str, title: str, head: str) ->
     assert [reason for _, reason in result.skipped] == ["article"]
 
 
+async def test_the_kept_article_is_cut_short() -> None:
+    extra = "".join(f"<p>Lisää tekstiä numero {i} verotuksesta.</p>" for i in range(300))
+    routes: dict = {
+        "/": html_page(
+            "Etusivu", body_links=("/kannattaako-yrityksen-ulkoistaa-koko-talous", "/a")
+        ),
+        "/kannattaako-yrityksen-ulkoistaa-koko-talous": html_page("Opas", extra=extra),
+        "/a": html_page("A", extra=extra),
+    }
+    result = await run_site(Site(routes).handler)
+    sizes = {httpx.URL(p.url).path: len(p.text) for p in result.pages}
+    assert sizes["/kannattaako-yrityksen-ulkoistaa-koko-talous"] == 2000
+    assert sizes["/a"] > 2000
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/yhteystiedot", "/ota-yhteytta", "/fi/yhteydenotto", "/contact-us", "/kontakt.html"],
+)
+async def test_short_contact_pages_are_kept(path: str) -> None:
+    routes: dict = {
+        "/": html_page("Etusivu", links=(path,)),
+        path: short_page("Yhteys", "Soita 010 000 000."),
+    }
+    result = await run_site(Site(routes).handler)
+    assert paths(result) == ["/", path]
+
+
+@pytest.mark.parametrize("path", ["/artikkelit", "/blogi", "/fi/uutiset", "/news"])
+async def test_listing_pages_get_no_slot_but_their_links_are_followed(path: str) -> None:
+    child = f"{path}/uusi-toimisto"
+    routes: dict = {
+        "/": html_page("Etusivu", links=(path,)),
+        path: html_page("Listaus", body_links=(child,)),
+        child: html_page("Uusi toimisto"),
+    }
+    result = await run_site(Site(routes).handler)
+    assert paths(result) == ["/", child]
+    assert [reason for _, reason in result.skipped] == ["listing"]
+
+
 async def test_articles_in_the_menu_are_not_capped() -> None:
     slugs = ("/yrityksen-koko-talous-yhdesta-paikasta", "/apua-arjen-paperit-ja-palkat")
     routes: dict = {"/": html_page("Etusivu", links=slugs)}
