@@ -1,12 +1,25 @@
-"""`bv assessment crawl`: a dry run without database, tenant or API keys."""
+"""`bv assessment crawl` (a dry run without database, tenant or API keys) and `run`."""
+
+import asyncio
+import json
+import uuid
+from collections.abc import Awaitable, Callable, Iterator
 
 import httpx
 import pytest
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from typer.testing import CliRunner, Result
 
 from cli import deps
 from cli.deps import Deps
 from cli.main import app
+from core.db.models import AssessmentCrawl, Tenant
+from core.db.session import make_engine
+from core.llm.budget import BudgetGuard
+from core.llm.client import LLMClient
+from core.tenants.repository import upsert_tenant
+from tests.assessment_helpers import ScriptedStops, config, opportunities_json, profile_json
 from tests.test_crawler import Site, html_page, resolve_public
 
 runner = CliRunner()
@@ -85,3 +98,125 @@ async def test_default_visitor_client_is_limited_to_web_ports() -> None:
         transport = client._transport_for_url(httpx.URL("https://example.com/"))
     backend = transport._pool._network_backend  # type: ignore[attr-defined]
     assert backend._allowed_ports == frozenset({80, 443})
+
+
+# ---------------------------------------------------------------- run
+
+
+def in_database(url: str, action: Callable[[AsyncSession], Awaitable[None]]) -> None:
+    async def main() -> None:
+        engine = make_engine(url)
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+                await action(session)
+                await session.commit()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(main())
+
+
+@pytest.fixture
+def assessment_tenant(
+    cli_env: None, migrated_db: None, test_database_url: str
+) -> Iterator[tuple[str, str]]:
+    """(tenant slug, site host); both removed afterwards."""
+    slug = f"t-{uuid.uuid4().hex[:10]}"
+    host = f"{uuid.uuid4().hex}.fi"
+
+    async def create(session: AsyncSession) -> None:
+        await upsert_tenant(session, config(slug))
+
+    async def remove(session: AsyncSession) -> None:
+        await session.execute(delete(Tenant).where(Tenant.slug == slug))
+        await session.execute(
+            delete(AssessmentCrawl).where(AssessmentCrawl.cache_key.startswith(host))
+        )
+
+    in_database(test_database_url, create)
+    yield slug, host
+    in_database(test_database_url, remove)
+
+
+def use_fakes(monkeypatch: pytest.MonkeyPatch, host: str, provider: ScriptedStops) -> None:
+    site = Site(
+        {"/": html_page("Etusivu", links=("/palvelut",)), "/palvelut": html_page("Palvelut")},
+        host=host,
+    )
+    monkeypatch.setattr(
+        deps,
+        "DEPS",
+        Deps(
+            make_embedder=None,  # type: ignore[arg-type]
+            make_client=None,  # type: ignore[arg-type]
+            resolver=resolve_public,
+            delay=0,
+            make_llm=lambda sm: LLMClient(provider, sm, BudgetGuard(sm), 0.92),
+            make_visitor_client=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(site.handler)
+            ),
+        ),
+    )
+
+
+def run_args(slug: str, host: str, *extra: str) -> list[str]:
+    base = ["assessment", "run", slug, "--url", host]
+    return [*base, "--industry", "construction", "--size", "1-4", *extra]
+
+
+def test_run_prints_the_report_and_usage_shows_its_cost(
+    monkeypatch: pytest.MonkeyPatch, assessment_tenant: tuple[str, str]
+) -> None:
+    slug, host = assessment_tenant
+    base = f"https://{host}"
+    capability = {
+        "what": "Oma ohjelmisto\x1b[2J",
+        "kind": "own_software",
+        "offered_to_customers": True,
+        "evidence_url": f"{base}/",
+        "quote": "Tarjoamme tekoälyratkaisuja pienille",
+    }
+    provider = ScriptedStops(
+        profile_json(base, existing_digital=[capability]), opportunities_json(base=base)
+    )
+    use_fakes(monkeypatch, host, provider)
+    r = runner.invoke(app, run_args(slug, host))
+    assert r.exit_code == 0, r.output
+    assert "Already has" in r.output and "Oma ohjelmisto" in r.output and "\x1b" not in r.output
+    assert "1. Mahdollisuus 1  [email_agent: email_agent fi]" in r.output
+    assert f"Evidence: {base}/palvelut" in r.output
+    assert "Status: ready   pages: 2   cost: EUR 0.0" in r.output
+    usage = runner.invoke(app, ["usage", slug]).output
+    assert "assessment_opportunities" in usage
+    assert "Assessment: EUR 0.00" in usage and "of EUR 15.00 budget" in usage
+
+
+def test_run_json_and_failure_exit_code(
+    monkeypatch: pytest.MonkeyPatch, assessment_tenant: tuple[str, str]
+) -> None:
+    slug, host = assessment_tenant
+    use_fakes(monkeypatch, host, ScriptedStops(("", "refusal")))
+    r = runner.invoke(app, run_args(slug, host, "--json", "--no-cache"))
+    assert r.exit_code == 1, r.output
+    payload = json.loads(r.output[r.output.index("{") :])
+    assert payload["status"] == "failed" and payload["error_code"] == "llm_refused"
+    assert payload["result"] is None
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "message"),
+    [
+        ("--industry", "farming", "Unknown industry"),
+        ("--size", "3", "Unknown size"),
+        ("--language", "sv", "must be fi or en"),
+        ("--pain", "x" * 501, "limited to 500"),
+        ("--model", "claude-typo", "No pricing"),
+        ("--url", "http://127.0.0.1", "URL not accepted"),
+    ],
+)
+def test_run_rejects_bad_input_before_touching_the_database(
+    monkeypatch: pytest.MonkeyPatch, option: str, value: str, message: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://nobody@127.0.0.1:1/none")
+    r = runner.invoke(app, [*run_args("any", "example.com"), option, value])
+    assert r.exit_code == 1 and message in r.output

@@ -7,13 +7,13 @@ Inputs and results can hold personal data: contents are never logged.
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from sqlalchemy import delete, exists, or_, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.assessments import crawl_cache
-from core.db.models import Assessment, AssessmentCrawl, Lead
+from core.db.models import Assessment, AssessmentCrawl, Lead, UsageEvent
 
 Status = Literal["pending", "crawling", "analysing", "writing", "ready", "insufficient", "failed"]
 FINISHED: frozenset[Status] = frozenset({"ready", "insufficient", "failed"})
@@ -107,6 +107,41 @@ async def set_status(
         )
     )
     return (await session.execute(stmt)).rowcount > 0  # type: ignore[attr-defined]
+
+
+async def save_result(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    assessment_id: uuid.UUID,
+    *,
+    result: dict[str, Any],
+    preview: dict[str, Any] | None,
+) -> bool:
+    stmt = (
+        update(Assessment)
+        .where(Assessment.tenant_id == tenant_id, Assessment.id == assessment_id)
+        .values(result=result, preview=preview)
+    )
+    return (await session.execute(stmt)).rowcount > 0  # type: ignore[attr-defined]
+
+
+async def refresh_cost(
+    session: AsyncSession, tenant_id: uuid.UUID, assessment_id: uuid.UUID
+) -> float:
+    """Copy the sum of the assessment's usage rows onto it, where it outlives them."""
+    total = (
+        await session.execute(
+            select(func.coalesce(func.sum(UsageEvent.cost_eur), 0)).where(
+                UsageEvent.tenant_id == tenant_id, UsageEvent.assessment_id == assessment_id
+            )
+        )
+    ).scalar_one()
+    await session.execute(
+        update(Assessment)
+        .where(Assessment.tenant_id == tenant_id, Assessment.id == assessment_id)
+        .values(cost_eur=total)
+    )
+    return float(total)
 
 
 async def link_crawl(

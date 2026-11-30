@@ -319,3 +319,51 @@ async def test_delete_expired_is_tenant_scoped(
     async with sessionmaker() as s, s.begin():
         assert await repo.delete_expired(s, tenant_id, NOW) == 0
         assert await repo.delete_expired(s, other_tenant_id, NOW) == 1
+
+
+# ---------------------------------------------------------------- results and cost
+
+
+async def test_save_result_is_tenant_isolated(
+    sessionmaker: SM, tenant_id: uuid.UUID, other_tenant_id: uuid.UUID
+) -> None:
+    async with sessionmaker() as s, s.begin():
+        a = await make(s, tenant_id)
+    async with sessionmaker() as s, s.begin():
+        assert not await repo.save_result(s, other_tenant_id, a.id, result={"x": 1}, preview=None)
+    async with sessionmaker() as s:
+        row = await repo.get_assessment(s, tenant_id, a.id)
+        assert row is not None and row.result is None
+    async with sessionmaker() as s, s.begin():
+        assert await repo.save_result(s, tenant_id, a.id, result={"x": 1}, preview=None)
+    async with sessionmaker() as s:
+        row = await repo.get_assessment(s, tenant_id, a.id)
+        assert row is not None and row.result == {"x": 1} and row.preview is None
+
+
+async def test_refresh_cost_sums_only_the_tenants_own_usage(
+    sessionmaker: SM, tenant_id: uuid.UUID, other_tenant_id: uuid.UUID
+) -> None:
+    async with sessionmaker() as s, s.begin():
+        a = await make(s, tenant_id)
+    async with sessionmaker() as s, s.begin():
+        # a row of another tenant pointing here must not count
+        for tid, cost in ((tenant_id, 0.01), (tenant_id, 0.02), (other_tenant_id, 5.0)):
+            s.add(
+                UsageEvent(
+                    tenant_id=tid,
+                    assessment_id=a.id,
+                    operation="assessment_profile",
+                    provider="p",
+                    model="m",
+                    input_tokens=1,
+                    output_tokens=1,
+                    cost_eur=cost,
+                )
+            )
+    async with sessionmaker() as s, s.begin():
+        assert await repo.refresh_cost(s, tenant_id, a.id) == pytest.approx(0.03)
+        await repo.refresh_cost(s, other_tenant_id, a.id)
+    async with sessionmaker() as s:
+        row = await repo.get_assessment(s, tenant_id, a.id)
+        assert row is not None and float(row.cost_eur) == pytest.approx(0.03)

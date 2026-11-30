@@ -6,16 +6,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from agents.assistant.types import SourceRef
+from core import prompts
 from core.llm.types import Message
 from core.rag.retrieve import RetrievedChunk
 
-_TAG = re.compile(r"<(?=/?(?:doc|context|question|message|history)\b)", re.IGNORECASE)
+_DELIMITER_TAGS = ("doc", "context", "question", "message", "history")
 _MARKER = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
 
 def neutralize_tags(text: str) -> str:
     """Defuse our delimiter tags inside untrusted text so it cannot close or fake a block."""
-    return _TAG.sub("&lt;", text)
+    return prompts.neutralize_tags(text, _DELIMITER_TAGS)
 
 
 @dataclass(frozen=True)

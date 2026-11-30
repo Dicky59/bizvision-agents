@@ -27,11 +27,17 @@ def usage(
         typer.echo(f"Usage for '{slug}', {u.month} (UTC)")
         for r in u.rows:
             typer.echo(
-                f"  {r.operation:<10} {r.model:<24} {r.events:>6} calls  "
+                f"  {r.operation:<24} {r.model:<24} {r.events:>6} calls  "
                 f"{r.input_tokens:>9} in  {r.output_tokens:>8} out  EUR {r.cost_eur:.4f}"
             )
         if not u.rows:
             typer.echo("  (no usage)")
+        if cfg.assessment is not None:
+            assessment = sum(r.cost_eur for r in u.rows if r.operation.startswith("assessment_"))
+            typer.echo(
+                f"Assessment: EUR {assessment:.4f} of EUR "
+                f"{cfg.assessment.monthly_budget_eur:.2f} budget (included in the total)"
+            )
         typer.echo(
             f"Total: EUR {u.cost_eur:.4f} of EUR {cfg.limits.monthly_budget_eur:.2f} budget "
             f"({u.input_tokens} in / {u.output_tokens} out tokens)"

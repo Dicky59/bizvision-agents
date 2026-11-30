@@ -1,0 +1,93 @@
+"""The two LLM steps: profile the company from its pages, then write the opportunities."""
+
+import logging
+from collections.abc import Sequence
+
+from agents.assessment import inputs, validate
+from agents.assessment.llm_call import CallContext, InvalidOutput, structured_call
+from agents.assessment.schemas import Opportunities, Profile, Report
+from core.ingest.site_crawl import SitePage
+from core.tenants.config import AssessmentConfig, Lang
+
+log = logging.getLogger(__name__)
+
+ATTEMPTS = 2  # one retry
+PROFILE_MAX_TOKENS = 3000
+OPPORTUNITIES_MAX_TOKENS = 5000
+
+
+async def profile_company(
+    ctx: CallContext, pages: Sequence[SitePage], visitor: inputs.Visitor, language: Lang
+) -> Profile:
+    system = inputs.render("profile", language_name=inputs.LANGUAGE_NAMES[language])
+    user = f"{inputs.visitor_block(visitor)}\n\n{inputs.site_block(pages)}"
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            profile = await structured_call(
+                ctx,
+                Profile,
+                operation="profile",
+                system=system,
+                user=user,
+                max_tokens=PROFILE_MAX_TOKENS,
+            )
+            break
+        except InvalidOutput as e:
+            log.warning("assessment %s profile attempt %d: %s", ctx.assessment_id, attempt, e)
+            if attempt == ATTEMPTS:
+                raise
+    grounded = validate.grounded_capabilities(profile, pages)
+    dropped = len(profile.existing_digital) - len(grounded)
+    if dropped:
+        log.info("assessment %s: %d unquoted capabilities dropped", ctx.assessment_id, dropped)
+    return profile.model_copy(update={"existing_digital": grounded})
+
+
+async def write_report(
+    ctx: CallContext,
+    profile: Profile,
+    pages: Sequence[SitePage],
+    visitor: inputs.Visitor,
+    config: AssessmentConfig,
+    language: Lang,
+) -> Report | None:
+    """None: two attempts and fewer than three opportunities that hold up. Raises InvalidOutput
+    if no attempt gave a readable reply at all."""
+    system = inputs.render("opportunities", language_name=inputs.LANGUAGE_NAMES[language])
+    already_has = [
+        c.model_dump(include={"what", "kind", "offered_to_customers", "quote"})
+        for c in profile.existing_digital
+    ]
+    user = "\n\n".join(
+        [
+            inputs.packages_block(config.packages, language),
+            inputs.visitor_block(visitor),
+            inputs.json_block("profile", profile.model_dump(exclude={"existing_digital"})),
+            inputs.json_block("already_has", already_has),
+            inputs.site_block(pages),
+        ]
+    )
+    readable = False
+    last_error: InvalidOutput | None = None
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            draft = await structured_call(
+                ctx,
+                Opportunities,
+                operation="opportunities",
+                system=system,
+                user=user,
+                max_tokens=OPPORTUNITIES_MAX_TOKENS,
+            )
+        except InvalidOutput as e:
+            log.warning("assessment %s opportunities attempt %d: %s", ctx.assessment_id, attempt, e)
+            last_error = e
+            continue
+        readable = True
+        report = validate.build_report(profile, draft, pages, config, language)
+        if report is not None:
+            return report
+        log.warning("assessment %s attempt %d: too few valid", ctx.assessment_id, attempt)
+    if not readable and last_error is not None:
+        raise last_error
+    return None

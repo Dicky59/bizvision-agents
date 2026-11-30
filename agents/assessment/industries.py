@@ -1,0 +1,35 @@
+"""The choices of the assessment form. Ids are stored; the labels are what the visitor sees."""
+
+INDUSTRIES: dict[str, dict[str, str]] = {
+    "accounting": {
+        "fi": "Tilitoimisto ja taloushallinto",
+        "en": "Accounting and financial services",
+    },
+    "legal": {"fi": "Lakiasiaintoimisto", "en": "Legal services"},
+    "property": {
+        "fi": "Kiinteistönvälitys ja isännöinti",
+        "en": "Real estate and property management",
+    },
+    "construction": {"fi": "Rakentaminen ja remontointi", "en": "Construction and renovation"},
+    "retail": {"fi": "Kauppa ja verkkokauppa", "en": "Retail and e-commerce"},
+    "health": {"fi": "Terveys- ja hyvinvointipalvelut", "en": "Health and wellbeing"},
+    "hospitality": {"fi": "Ravintola ja majoitus", "en": "Hospitality"},
+    "it": {"fi": "IT ja ohjelmistot", "en": "IT and software"},
+    "logistics": {"fi": "Logistiikka ja kuljetus", "en": "Logistics and transport"},
+    "manufacturing": {"fi": "Teollisuus ja valmistus", "en": "Manufacturing"},
+    "consulting": {
+        "fi": "Asiantuntija- ja konsultointipalvelut",
+        "en": "Professional services and consulting",
+    },
+    "education": {"fi": "Koulutus", "en": "Education"},
+    "association_public": {
+        "fi": "Yhdistys tai julkinen sektori",
+        "en": "Association or public sector",
+    },
+    "other": {"fi": "Muu", "en": "Other"},
+}
+
+# ASCII ids; the form shows them with an en dash
+COMPANY_SIZES: tuple[str, ...] = ("1-4", "5-19", "20-49", "50-249", "250+")
+
+MAX_PAIN_POINT_CHARS = 500
