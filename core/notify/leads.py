@@ -1,7 +1,8 @@
 """Rendering and sending the `new_lead` notification (tenant gets it, the visitor never does).
 
 Sending to visitor-supplied addresses would make the form an abuse vector, so there is no
-confirmation email. Reply-To is the tenant's handoff address, so replies reach a real inbox.
+confirmation email. To is the tenant's handoff address and Reply-To is the visitor, so replying
+to the notification answers the lead (ADR-006).
 """
 
 import asyncio
@@ -12,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from email_validator import EmailNotValidError, validate_email
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 from core.notify.sender import EmailMessage, EmailSender, SendResult
@@ -57,6 +59,17 @@ def _clip(text: str) -> str:
     return text if len(text) <= TRANSCRIPT_MAX_CHARS else text[: TRANSCRIPT_MAX_CHARS - 1] + "…"
 
 
+def _reply_to(lead: NewLead) -> str:
+    """The visitor's address in ASCII form (IDN domain as punycode). If it has none (non-ASCII
+    local part, or it no longer validates), fall back to the handoff address: a provider that
+    rejects the header would otherwise block the notification on every retry."""
+    try:
+        valid = validate_email(lead.email, check_deliverability=False)
+    except EmailNotValidError:
+        return lead.handoff_email
+    return valid.ascii_email or lead.handoff_email
+
+
 def render_new_lead(lead: NewLead) -> EmailMessage:
     lines = [
         TranscriptLine(line.role, _clip(line.content))
@@ -73,7 +86,7 @@ def render_new_lead(lead: NewLead) -> EmailMessage:
         subject=_env.get_template(f"{base}.subject.txt").render(ctx).strip(),
         text=_env.get_template(f"{base}.txt").render(ctx),
         html=_env.get_template(f"{base}.html").render(ctx),
-        reply_to=lead.handoff_email,
+        reply_to=_reply_to(lead),
     )
 
 

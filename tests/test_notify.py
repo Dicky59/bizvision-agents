@@ -2,6 +2,7 @@ import json
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 
 from core.notify.leads import NewLead, TranscriptLine, render_new_lead, send_new_lead
 from core.notify.sender import (
@@ -38,12 +39,27 @@ def make_lead(**kw: object) -> NewLead:
 def test_render_fi_sets_reply_to_and_content() -> None:
     msg = render_new_lead(make_lead())
     assert msg.to == "info@bizvision.fi"
-    assert msg.reply_to == "info@bizvision.fi"
+    assert msg.reply_to == "matti@example.com"  # replying answers the lead
     assert "Matti Meikäläinen" in msg.subject
     assert "Puhelin: +358401234567" in msg.text
     assert "Kävijä: Paljonko maksaa?" in msg.text
     assert "2026-11-22 10:30 UTC" in msg.text and "2026-11" in msg.text
     assert msg.html and "mailto:matti@example.com" in msg.html
+
+
+@pytest.mark.parametrize(
+    ("email", "expected"),
+    [
+        ("matti@yritys-ä.fi", "matti@xn--yritys--cxa.fi"),  # IDN domain -> punycode
+        ("mätti@example.com", "info@bizvision.fi"),  # no ASCII form -> handoff
+        ("not an address", "info@bizvision.fi"),
+        ("matti@example.com\r\nBcc: evil@example.com", "info@bizvision.fi"),
+    ],
+)
+def test_reply_to_is_an_ascii_address_or_the_handoff(email: str, expected: str) -> None:
+    msg = render_new_lead(make_lead(email=email))
+    assert msg.to == "info@bizvision.fi"
+    assert msg.reply_to == expected
 
 
 def test_render_en_and_optional_parts_omitted() -> None:

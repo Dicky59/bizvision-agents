@@ -71,7 +71,7 @@ async def test_lead_stored_and_notified_with_reply_to(sessionmaker: SM) -> None:
     assert before - timedelta(seconds=1) <= lead.consent_at <= datetime.now(UTC)
     assert lead.notified_at is not None
     (msg,) = sender.sent
-    assert msg.to == "info@test.example.com" and msg.reply_to == "info@test.example.com"
+    assert msg.to == "info@test.example.com" and msg.reply_to == "Matti@example.com"
     assert "Matti Meikäläinen" in msg.subject and "Soittakaa minulle." in msg.text
 
 

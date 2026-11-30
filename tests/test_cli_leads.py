@@ -126,7 +126,8 @@ def test_notify_pending_sends_once_with_reply_to(env: Env) -> None:
     env.seed("b@example.com")
     out = env.run("leads", "notify-pending", env.slug).output
     assert "Sent 2, failed 0" in out
-    assert {m.reply_to for m in env.sender.sent} == {"info@example.com"}
+    assert {m.reply_to for m in env.sender.sent} == {"a@example.com", "b@example.com"}
+    assert {m.to for m in env.sender.sent} == {"info@example.com"}
     again = env.run("leads", "notify-pending", env.slug).output
     assert "Sent 0, failed 0" in again and len(env.sender.sent) == 2
 
