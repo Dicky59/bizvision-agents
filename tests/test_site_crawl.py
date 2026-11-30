@@ -1,0 +1,374 @@
+"""The bounded crawl of a visitor-supplied website, and the crawler options behind it."""
+
+import asyncio
+
+import httpx
+import pytest
+
+from core.ingest.crawler import CrawlFailure, CrawlOptions, CrawlReport, crawl
+from core.ingest.site_crawl import (
+    SITE_MAX_PAGE_CHARS,
+    SiteCrawl,
+    cache_key,
+    crawl_site,
+    page_priority,
+    start_urls_for,
+)
+from core.tenants.config import IngestConfig
+from tests.test_crawler import Site, html_page, pages, resolve_public, sitemap
+
+BASE = "https://example.com"
+
+
+async def run_site(handler, url: str = BASE, **kw: object) -> SiteCrawl:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        return await crawl_site(url, client, resolver=resolve_public, delay=0, **kw)  # type: ignore[arg-type]
+
+
+def paths(result: SiteCrawl) -> list[str]:
+    return [httpx.URL(p.url).path for p in result.pages]
+
+
+# ---------------------------------------------------------------- policy helpers
+
+
+@pytest.mark.parametrize(
+    ("better", "worse"),
+    [
+        ("/", "/palvelut"),
+        ("/palvelut", "/blogi/palvelut-uudistuvat"),
+        ("/services", "/privacy"),
+        ("/tjanster", "/nyheter"),
+        ("/meista", "/ura"),
+        ("/yhteystiedot", "/jokin-sivu"),
+        ("/ota-yhteytta", "/tietosuojaseloste"),
+        ("/palvelut", "/palvelut/a/b/c"),
+        ("/yritys", "/yritys?sivu=2"),
+        ("/jokin", "/ajankohtaista/uutinen"),
+    ],
+)
+def test_page_priority_order(better: str, worse: str) -> None:
+    assert page_priority(BASE + better) > page_priority(BASE + worse)
+
+
+@pytest.mark.parametrize("path", ["/kuura", "/restaurant", "/stage", "/vintage"])
+def test_unwanted_words_do_not_match_inside_other_words(path: str) -> None:
+    assert page_priority(BASE + path) == 0
+
+
+def test_cache_key_separates_paths_on_shared_domains() -> None:
+    assert cache_key("https://facebook.com/firm-a") != cache_key("https://facebook.com/firm-b")
+    assert cache_key(f"{BASE}/x?id=1") != cache_key(f"{BASE}/x?id=2")
+
+
+def test_cache_key_ignores_scheme_www_and_trailing_slash() -> None:
+    assert cache_key("http://WWW.Example.com/palvelut/") == cache_key(f"{BASE}/palvelut")
+    assert cache_key(BASE) == "example.com/"
+
+
+def test_start_urls_are_homepage_plus_deeper_page_except_on_shared_hosts() -> None:
+    assert start_urls_for(BASE) == [f"{BASE}/"]
+    assert start_urls_for(f"{BASE}/en") == [f"{BASE}/", f"{BASE}/en"]
+    for url in ("https://facebook.com/firm", "https://sites.google.com/view/firm"):
+        assert start_urls_for(url) == [url]
+
+
+# ---------------------------------------------------------------- page selection
+
+
+async def test_useful_pages_win_over_a_blog_heavy_sitemap() -> None:
+    posts = [f"/blogi/kirjoitus-{i}" for i in range(30)]
+    routes: dict = {
+        "/": html_page("Etusivu", links=("/palvelut", "/yhteystiedot")),
+        "/palvelut": html_page("Palvelut"),
+        "/yhteystiedot": html_page("Yhteystiedot"),
+        "/meista": html_page("Meista"),
+        "/sitemap.xml": sitemap(*[BASE + p for p in [*posts, "/meista"]]),
+    }
+    routes.update({p: html_page(p) for p in posts})
+    result = await run_site(Site(routes).handler, max_pages=4)
+    # homepage links count although there is a sitemap
+    assert paths(result) == ["/", "/palvelut", "/meista", "/yhteystiedot"]
+    assert result.outcome == "ok" and result.cacheable and not result.timed_out
+
+
+async def test_submitted_deep_page_is_included() -> None:
+    routes: dict = {"/": html_page("Etusivu"), "/en/company": html_page("Company")}
+    result = await run_site(Site(routes).handler, f"{BASE}/en/company")
+    assert sorted(paths(result)) == ["/", "/en/company"]
+    assert result.cache_key == "example.com/en/company"
+
+
+async def test_shared_host_reads_only_the_submitted_page() -> None:
+    site = Site(
+        {
+            "/firm-a": html_page("Firm A", links=("/firm-b",)),
+            "/firm-b": html_page("Firm B"),
+            "/": html_page("Platform front page"),
+            "/sitemap.xml": sitemap("https://facebook.com/firm-b"),
+        },
+        host="facebook.com",
+    )
+    result = await run_site(site.handler, "https://facebook.com/firm-a")
+    assert paths(result) == ["/firm-a"]
+    assert [p for p in site.requests if p != "/robots.txt"] == ["/firm-a"]
+
+
+async def test_redirect_to_another_domain_moves_the_crawl_there() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        host, path = req.url.host, req.url.path
+        if host == "firm.test":
+            return httpx.Response(301, headers={"location": f"https://firm-new.test{path}"})
+        routes = {
+            "/": html_page("Etusivu", links=("/palvelut",)),
+            "/palvelut": html_page("Palvelut"),
+            "/meista": html_page("Meista"),
+            "/sitemap.xml": None,
+        }
+        if path == "/sitemap.xml":
+            return sitemap("https://firm-new.test/meista")
+        body = routes.get(path)
+        if body is None:
+            return httpx.Response(404)
+        return httpx.Response(200, text=body, headers={"content-type": "text/html"})
+
+    result = await run_site(handler, "https://firm.test")
+    assert sorted(p.url for p in result.pages) == [
+        "https://firm-new.test/",
+        "https://firm-new.test/meista",
+        "https://firm-new.test/palvelut",
+    ]
+    assert result.domain == "firm.test"  # identity stays what the visitor submitted
+
+
+async def test_inner_page_redirecting_off_site_is_dropped() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "other.test":
+            return httpx.Response(
+                200, text=html_page("Someone else"), headers={"content-type": "text/html"}
+            )
+        if req.url.path == "/":
+            return httpx.Response(
+                200,
+                text=html_page("Etusivu", links=("/kauppa",)),
+                headers={"content-type": "text/html"},
+            )
+        if req.url.path == "/kauppa":
+            return httpx.Response(302, headers={"location": "https://other.test/shop"})
+        return httpx.Response(404)
+
+    result = await run_site(handler)
+    assert paths(result) == ["/"]
+
+
+async def test_redirect_to_a_shared_host_keeps_the_page_but_follows_no_links() -> None:
+    requested: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        requested.append(f"{req.url.host}{req.url.path}")
+        if req.url.host == "firm.test" and req.url.path == "/":
+            return httpx.Response(302, headers={"location": "https://www.facebook.com/firm"})
+        if req.url.path == "/firm":
+            return httpx.Response(
+                200,
+                text=html_page("Firm", links=("/another-firm",)),
+                headers={"content-type": "text/html"},
+            )
+        return httpx.Response(404)
+
+    result = await run_site(handler, "https://firm.test")
+    assert [p.url for p in result.pages] == ["https://www.facebook.com/firm"]
+    assert "www.facebook.com/another-firm" not in requested
+
+
+async def test_pdfs_are_never_fetched() -> None:
+    site = Site(
+        {
+            "/": html_page("Etusivu", links=("/esite.pdf",)),
+            "/sitemap.xml": sitemap(f"{BASE}/hinnasto.pdf"),
+        }
+    )
+    await run_site(site.handler)
+    assert not any(p.endswith(".pdf") for p in site.requests)
+
+
+async def test_page_text_is_capped() -> None:
+    extra = "".join(f"<p>Lisää tekstiä numero {i} palveluistamme.</p>" for i in range(1000))
+    result = await run_site(Site({"/": html_page("Etusivu", extra=extra)}).handler)
+    assert len(result.pages[0].text) == SITE_MAX_PAGE_CHARS
+
+
+async def test_oversized_responses_are_refused() -> None:
+    huge = html_page("Etusivu", extra="x" * (2 * 1024 * 1024))
+    result = await run_site(Site({"/": huge}).handler)
+    assert result.outcome == "unreachable"
+    assert "ResponseTooLarge" in result.failures[0].reason
+
+
+# ---------------------------------------------------------------- deadline
+
+
+async def test_deadline_keeps_what_was_fetched_and_is_not_cached() -> None:
+    async def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/":
+            return httpx.Response(
+                200,
+                text=html_page("Etusivu", links=("/palvelut",)),
+                headers={"content-type": "text/html"},
+            )
+        if req.url.path == "/palvelut":
+            await asyncio.sleep(30)
+        return httpx.Response(404)
+
+    result = await run_site(handler, deadline_s=1.0)
+    assert paths(result) == ["/"]
+    assert result.timed_out and result.outcome == "ok" and not result.cacheable
+    assert result.elapsed_s < 5
+
+
+async def test_slow_sitemap_does_not_consume_the_whole_deadline() -> None:
+    async def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/sitemap.xml":
+            await asyncio.sleep(30)
+        if req.url.path in ("/", "/palvelut"):
+            return httpx.Response(
+                200,
+                text=html_page(req.url.path, links=("/palvelut",)),
+                headers={"content-type": "text/html"},
+            )
+        return httpx.Response(404)
+
+    result = await run_site(handler, deadline_s=2.0)
+    assert sorted(paths(result)) == ["/", "/palvelut"]
+    assert result.timed_out
+
+
+async def test_hanging_robots_txt_ends_at_the_deadline() -> None:
+    async def handler(req: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(30)
+        return httpx.Response(404)
+
+    result = await run_site(handler, deadline_s=0.5)
+    assert result.outcome == "unreachable" and result.timed_out and result.elapsed_s < 5
+
+
+# ---------------------------------------------------------------- outcomes
+
+
+def only(response: httpx.Response):
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(404) if req.url.path != "/" else response
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    ("response", "outcome"),
+    [
+        (httpx.Response(403), "blocked"),
+        (httpx.Response(429), "blocked"),
+        (httpx.Response(500), "unreachable"),
+        (httpx.Response(404), "unreachable"),
+        (
+            httpx.Response(
+                200,
+                text="<html><body><div id='app'></div></body></html>",
+                headers={"content-type": "text/html"},
+            ),
+            "no_content",
+        ),
+        (
+            httpx.Response(200, content=b"\x89PNG", headers={"content-type": "image/png"}),
+            "no_content",
+        ),
+    ],
+)
+async def test_outcomes(response: httpx.Response, outcome: str) -> None:
+    result = await run_site(only(response))
+    assert result.outcome == outcome and not result.cacheable
+
+
+async def test_robots_disallow_is_its_own_outcome() -> None:
+    site = Site(
+        {
+            "/robots.txt": httpx.Response(200, text="User-agent: *\nDisallow: /\n"),
+            "/": html_page("Etusivu"),
+        }
+    )
+    result = await run_site(site.handler)
+    assert result.outcome == "robots_disallowed"
+    assert "/" not in site.requests
+
+
+async def test_connection_errors_are_reported_not_raised() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    result = await run_site(handler)
+    assert result.outcome == "unreachable" and result.failures
+
+
+async def test_private_address_is_unreachable() -> None:
+    async def private(host: str) -> list[str]:
+        return ["10.0.0.1"]
+
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, text="secret"))
+    async with httpx.AsyncClient(transport=transport) as client:
+        result = await crawl_site("https://evil.test", client, resolver=private, delay=0)
+    assert result.outcome == "unreachable" and result.pages == []
+
+
+# ---------------------------------------------------------------- crawler regressions
+
+
+async def test_concurrent_first_requests_wait_for_robots_txt() -> None:
+    """Two start URLs on one origin must not slip past a robots.txt that is still loading."""
+    requested: list[str] = []
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/robots.txt":
+            await asyncio.sleep(0.05)
+            return httpx.Response(200, text="User-agent: *\nDisallow: /\n")
+        requested.append(req.url.path)
+        return httpx.Response(200, text=html_page("x"), headers={"content-type": "text/html"})
+
+    result = await run_site(handler, f"{BASE}/yritys")
+    assert [p for p in requested if p != "/sitemap.xml"] == []  # no page was fetched
+    assert result.outcome == "robots_disallowed"
+
+
+async def test_unreachable_robots_txt_fetches_nothing_and_does_not_crash() -> None:
+    requested: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path in ("/robots.txt", "/sitemap.xml"):
+            raise httpx.ReadTimeout("slow")
+        requested.append(req.url.path)
+        return httpx.Response(200, text=html_page("x"), headers={"content-type": "text/html"})
+
+    config = IngestConfig(start_urls=[BASE])
+    report = CrawlReport()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        items = [
+            i async for i in crawl(config, client, resolver=resolve_public, delay=0, report=report)
+        ]
+    assert requested == [] and pages(items) == []
+    assert isinstance(items[0], CrawlFailure) and "robots.txt unreachable" in items[0].reason
+
+
+@pytest.mark.parametrize("options", [None, CrawlOptions(links_with_sitemap=True)])
+async def test_malformed_links_do_not_end_the_crawl(options: CrawlOptions | None) -> None:
+    bad = ("http://example.com:99999/x", "http://[broken", "https://exa mple.com:abc/")
+    site = Site(
+        {
+            "/": html_page("Etusivu", links=(*bad, "/ok"), canonical="http://[broken"),
+            "/ok": html_page("OK"),
+        }
+    )
+    config = IngestConfig(start_urls=[BASE])
+    async with httpx.AsyncClient(transport=httpx.MockTransport(site.handler)) as client:
+        items = [
+            i
+            async for i in crawl(config, client, resolver=resolve_public, delay=0, options=options)
+        ]
+    assert sorted(p.url for p in pages(items)) == [f"{BASE}/", f"{BASE}/ok"]

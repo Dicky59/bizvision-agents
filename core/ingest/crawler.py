@@ -9,9 +9,10 @@ import hashlib
 import logging
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from http.cookiejar import DefaultCookiePolicy
+from typing import Literal
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
@@ -19,10 +20,10 @@ import httpx
 import trafilatura
 from lxml import html as lxml_html
 
-from core.ingest.errors import FetchError, IngestError
+from core.ingest.errors import FetchError, IngestError, UnsafeUrl
 from core.ingest.language import detect_language
 from core.ingest.pinned import PinnedTransport
-from core.ingest.safety import Resolver, safe_get, system_resolver
+from core.ingest.safety import MAX_RESPONSE_BYTES, Resolver, safe_get, system_resolver
 from core.tenants.config import IngestConfig
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ CONCURRENCY = 4
 DEFAULT_DELAY = 0.5
 MAX_SITEMAPS = 20
 MAX_SITEMAP_DEPTH = 3
+SITEMAP_DEADLINE_SHARE = 0.3  # of an overall deadline: sitemaps must not use it all up
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
@@ -56,6 +58,8 @@ class CrawledPdf:
 class CrawlFailure:
     url: str
     reason: str
+    kind: Literal["network", "http", "unsafe", "no_content"] = "network"
+    status: int | None = None  # set for kind="http"
 
 
 CrawlItem = CrawledPage | CrawledPdf | CrawlFailure
@@ -63,10 +67,30 @@ CrawlItem = CrawledPage | CrawledPdf | CrawlFailure
 
 @dataclass
 class CrawlReport:
-    """Filled in by `crawl` when it finishes. `truncated`: max_pages stopped it with URLs left."""
+    """Filled in by `crawl`. `truncated`: it stopped with URLs left (max_pages or deadline).
+    `timed_out`: the deadline cut off sitemap discovery or page fetches."""
 
     attempted: int = 0
     truncated: bool = False
+    timed_out: bool = False
+    robots_blocked: int = 0
+    ok_responses: int = 0
+
+
+@dataclass(frozen=True)
+class CrawlOptions:
+    """Extra limits and behaviour for crawls of sites we do not know (see `site_crawl`).
+    The defaults leave tenant ingestion as it was."""
+
+    deadline_s: float | None = None  # whole crawl; pages fetched by then are kept
+    max_response_bytes: int = MAX_RESPONSE_BYTES
+    max_sitemaps: int = MAX_SITEMAPS
+    skip_pdfs: bool = False
+    priority: Callable[[str], float] | None = None  # higher is fetched earlier
+    links_with_sitemap: bool = False  # follow page links even when a sitemap was found
+    # If set: pages that redirect off the site are dropped, except start URLs, whose content is
+    # kept. The predicate says whether to go on crawling a start URL's redirect target.
+    adopt_redirect: Callable[[str], bool] | None = None
 
 
 def make_client(*, allowed_ports: frozenset[int] | None = None) -> httpx.AsyncClient:
@@ -109,6 +133,20 @@ def same_domain(a: str, b: str) -> bool:
 
 def _is_pdf_url(url: str) -> bool:
     return urlsplit(url).path.lower().endswith(".pdf")
+
+
+def _looks_like_pdf(link: str) -> bool:
+    try:
+        return _is_pdf_url(link)
+    except ValueError:
+        return False
+
+
+def _join(base: str, href: str) -> str | None:
+    try:
+        return urljoin(base, href)
+    except ValueError:  # e.g. an unbalanced IPv6 bracket
+        return None
 
 
 def _allowed_by_patterns(url: str, include: list[str], exclude: list[str]) -> bool:
@@ -166,9 +204,9 @@ def extract_page(html_text: str, page_url: str) -> PageData | None:
     canonical = None
     for link in tree.xpath("//link[@href]"):
         if "canonical" in (link.get("rel") or "").lower().split():
-            canonical = urljoin(page_url, link.get("href"))
+            canonical = _join(page_url, link.get("href"))
             break
-    links = [urljoin(page_url, h) for h in tree.xpath("//a/@href")]
+    links = [u for h in tree.xpath("//a/@href") if (u := _join(page_url, h)) is not None]
     title = ""
     meta = trafilatura.extract_metadata(html_text)
     if meta is not None and meta.title:
@@ -189,6 +227,7 @@ class _Robots:
     def __init__(self) -> None:
         self._parser: RobotFileParser | None = None
         self.sitemaps: list[str] = []
+        self.error: str | None = None  # network failure: nothing may be fetched (RFC 9309)
         self._disallow_all = False
 
     def load(self, status: int, body: bytes) -> None:
@@ -216,8 +255,11 @@ async def crawl(
     delay: float = DEFAULT_DELAY,
     concurrency: int = CONCURRENCY,
     report: CrawlReport | None = None,
+    options: CrawlOptions | None = None,
 ) -> AsyncIterator[CrawlItem]:
     """Crawl per tenant ingest config, yielding pages, PDFs (raw bytes) and failures."""
+    opts = options or CrawlOptions()
+    stats = report if report is not None else CrawlReport()
     start_urls = [normalize_url(u) for u in config.start_urls]
     if not start_urls:
         return
@@ -226,51 +268,66 @@ async def crawl(
     client.cookies.jar.set_policy(DefaultCookiePolicy(allowed_domains=[]))
     headers = {"User-Agent": USER_AGENT}
     robots: dict[str, _Robots] = {}
+    robots_locks: dict[str, asyncio.Lock] = {}
+    sites = list(start_urls)  # grows if a start URL's redirect target is adopted
+    loop = asyncio.get_running_loop()
+    deadline = None if opts.deadline_s is None else loop.time() + opts.deadline_s
+
+    def remaining() -> float | None:
+        return None if deadline is None else max(0.0, deadline - loop.time())
+
+    async def fetch(url: str) -> tuple[httpx.Response, bytes]:
+        return await safe_get(
+            client, url, resolver=resolver, max_bytes=opts.max_response_bytes, headers=headers
+        )
 
     async def robots_for(url: str) -> _Robots:
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
-        if origin not in robots:
-            r = _Robots()
-            robots[origin] = r
-            try:
-                resp, body = await safe_get(
-                    client, f"{origin}/robots.txt", resolver=resolver, headers=headers
-                )
-                r.load(resp.status_code, body)
-            except IngestError as e:
-                log.info("robots.txt unavailable for %s: %s", origin, e)
+        async with robots_locks.setdefault(origin, asyncio.Lock()):
+            if origin not in robots:
+                rules = _Robots()
+                try:
+                    resp, body = await fetch(f"{origin}/robots.txt")
+                    rules.load(resp.status_code, body)
+                except IngestError as e:
+                    log.info("robots.txt unavailable for %s: %s", origin, e)
+                except (httpx.HTTPError, httpx.InvalidURL) as e:
+                    log.info("robots.txt unreachable for %s: %s", origin, type(e).__name__)
+                    rules.error = type(e).__name__
+                # cached only once loaded: nobody may see a half-built "everything allowed"
+                robots[origin] = rules
         return robots[origin]
-
-    async def allowed(url: str) -> bool:
-        return (await robots_for(url)).allowed(url)
 
     def wanted(url: str) -> bool:
         if urlsplit(url).scheme not in ("http", "https"):
             return False
-        if not any(same_domain(url, s) for s in start_urls):
+        if not any(same_domain(url, s) for s in sites):
+            return False
+        if opts.skip_pdfs and _is_pdf_url(url):
             return False
         return _allowed_by_patterns(url, config.include_patterns, config.exclude_patterns)
 
     async def fetch_xml(url: str) -> bytes | None:
         try:
-            resp, body = await safe_get(client, url, resolver=resolver, headers=headers)
-        except IngestError as e:
+            resp, body = await fetch(url)
+        except (IngestError, httpx.HTTPError, httpx.InvalidURL) as e:
             log.info("sitemap fetch failed for %s: %s", url, e)
             return None
         return body if resp.status_code == 200 else None
 
-    async def discover_sitemap_urls() -> list[str]:
+    async def discover_sitemap_urls(pages: list[str]) -> None:
+        """Appends to `pages` as it goes, so a timeout keeps what was already found."""
         candidates: list[str] = []
-        for s in start_urls:
+        adopted = sites[len(start_urls) :]
+        for s in [*adopted, *start_urls]:
             parts = urlsplit(s)
             origin = f"{parts.scheme}://{parts.netloc}"
             candidates.extend((await robots_for(s)).sitemaps)
             candidates.append(f"{origin}/sitemap.xml")
-        pages: list[str] = []
         seen_maps: set[str] = set()
         frontier = [(c, 0) for c in dict.fromkeys(candidates)]
-        while frontier and len(seen_maps) < MAX_SITEMAPS:
+        while frontier and len(seen_maps) < opts.max_sitemaps:
             sm_url, depth = frontier.pop(0)
             if sm_url in seen_maps:
                 continue
@@ -286,26 +343,44 @@ async def crawl(
             pages.extend(urls)
             if depth + 1 < MAX_SITEMAP_DEPTH:
                 frontier.extend((c, depth + 1) for c in children)
-        return pages
 
     queue: list[str] = []
     queued: set[str] = set()
 
     def enqueue(url: str) -> None:
-        n = normalize_url(url)
+        try:
+            n = normalize_url(url)
+        except ValueError:  # e.g. a link with an impossible port
+            return
         if n not in queued and wanted(n):
             queued.add(n)
             queue.append(n)
 
+    sitemap_found = False
+
+    async def add_sitemap_urls() -> None:
+        nonlocal sitemap_found
+        found: list[str] = []
+        left = remaining()
+        if left is not None and opts.deadline_s is not None:
+            left = min(left, opts.deadline_s * SITEMAP_DEADLINE_SHARE)
+        try:
+            await asyncio.wait_for(discover_sitemap_urls(found), left)
+        except TimeoutError:
+            stats.timed_out = True
+        sitemap_found = bool(found)
+        for u in found:
+            enqueue(u)
+
     # start URLs are always crawled (subject to robots + patterns), then sitemap URLs
     for s in start_urls:
         enqueue(s)
-    sitemap_found = False
-    if config.use_sitemap:
-        sitemap_urls = await discover_sitemap_urls()
-        sitemap_found = bool(sitemap_urls)
-        for u in sitemap_urls:
-            enqueue(u)
+    first_pages = set(queue)
+    # Prioritised or redirect-following crawls fetch the start pages first: their links and
+    # redirect target decide what comes next.
+    start_phase = opts.priority is not None or opts.adopt_redirect is not None
+    if config.use_sitemap and not start_phase:
+        await add_sitemap_urls()
 
     emitted: set[str] = set()  # identities already yielded (canonical dedup)
     attempted = 0
@@ -313,37 +388,58 @@ async def crawl(
 
     async def process(url: str) -> list[CrawlItem]:
         async with sem:
-            if not await allowed(url):
+            rules = await robots_for(url)
+            if rules.error:
+                return [CrawlFailure(url, f"robots.txt unreachable: {rules.error}")]
+            if not rules.allowed(url):
+                stats.robots_blocked += 1
                 return []
             try:
-                resp, body = await safe_get(client, url, resolver=resolver, headers=headers)
-            except IngestError as e:
-                return [CrawlFailure(url, f"{type(e).__name__}: {e}")]
-            except httpx.HTTPError as e:
+                resp, body = await fetch(url)
+            except UnsafeUrl as e:
+                return [CrawlFailure(url, f"{type(e).__name__}: {e}", "unsafe")]
+            except (IngestError, httpx.HTTPError, httpx.InvalidURL) as e:
                 return [CrawlFailure(url, f"{type(e).__name__}: {e}")]
         if resp.status_code != 200:
-            return [CrawlFailure(url, f"HTTP {resp.status_code}")]
+            return [CrawlFailure(url, f"HTTP {resp.status_code}", "http", resp.status_code)]
+        stats.ok_responses += 1
         ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
         final_url = normalize_url(str(resp.url))
         if ctype == "application/pdf" or (not ctype and _is_pdf_url(final_url)):
-            return [CrawledPdf(url=url, data=body)]
+            return [] if opts.skip_pdfs else [CrawledPdf(url=url, data=body)]
         if ctype not in ("text/html", "application/xhtml+xml"):
             return []  # non-HTML, non-PDF: skipped silently
+        base = url  # what the page's own address is compared against
+        if opts.adopt_redirect is not None and not any(same_domain(final_url, s) for s in sites):
+            if url not in first_pages:
+                return []  # redirected off the site: not this site's content
+            base = final_url
+            if opts.adopt_redirect(final_url):
+                sites.append(final_url)
         html_text = body.decode(resp.encoding or "utf-8", errors="replace")
-        page = await asyncio.to_thread(extract_page, html_text, str(resp.url))
+        try:
+            page = await asyncio.to_thread(extract_page, html_text, str(resp.url))
+        except Exception as e:  # a page we cannot parse must not end the crawl
+            log.info("extraction failed: %s", type(e).__name__)
+            page = None
         if page is None or not page.text:
-            return [CrawlFailure(url, "no extractable content")]
-        identity = final_url if same_domain(final_url, url) else url
+            # a page without text can still carry the site's navigation
+            if page is not None and opts.links_with_sitemap:
+                for link in page.links:
+                    enqueue(link)
+            return [CrawlFailure(url, "no extractable content", "no_content")]
+        identity = final_url if same_domain(final_url, base) else base
         if page.canonical:
-            canon = normalize_url(page.canonical)
-            if urlsplit(canon).scheme in ("http", "https") and same_domain(canon, url):
+            try:
+                canon = normalize_url(page.canonical)
+            except ValueError:
+                canon = None
+            if canon and urlsplit(canon).scheme in ("http", "https") and same_domain(canon, base):
                 identity = canon
         for link in page.links:
-            n = normalize_url(link)
-            if _is_pdf_url(n):
-                enqueue(n)  # linked PDFs are always queued (same domain, patterns apply)
-            elif not sitemap_found:
-                enqueue(n)
+            # linked PDFs are always queued (same domain, patterns apply)
+            if opts.links_with_sitemap or not sitemap_found or _looks_like_pdf(link):
+                enqueue(link)
         return [
             CrawledPage(
                 url=identity,
@@ -355,11 +451,32 @@ async def crawl(
             )
         ]
 
+    async def run_batch(batch: list[str]) -> list[list[CrawlItem]]:
+        """Results of the fetches that finished before the deadline; the rest are cancelled."""
+        tasks = [asyncio.create_task(process(u)) for u in batch]
+        try:
+            done, pending = await asyncio.wait(tasks, timeout=remaining())
+        finally:
+            for task in tasks:
+                task.cancel()  # no-op for finished tasks
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if pending:
+            stats.timed_out = True
+        return [task.result() for task in tasks if task in done]
+
     while queue and attempted < config.max_pages:
-        batch_size = min(concurrency, config.max_pages - attempted, len(queue))
-        batch, queue[:] = queue[:batch_size], queue[batch_size:]
+        if remaining() == 0:
+            stats.timed_out = True
+            break
+        if start_phase:
+            size = min(len(queue), config.max_pages - attempted)  # only start URLs so far
+        else:
+            if opts.priority is not None:
+                queue.sort(key=opts.priority, reverse=True)  # stable: ties keep their order
+            size = min(concurrency, config.max_pages - attempted, len(queue))
+        batch, queue[:] = queue[:size], queue[size:]
         attempted += len(batch)
-        for items in await asyncio.gather(*(process(u) for u in batch)):
+        for items in await run_batch(batch):
             for item in items:
                 if isinstance(item, CrawledPage):
                     if item.url in emitted:
@@ -367,11 +484,15 @@ async def crawl(
                     emitted.add(item.url)
                     queued.add(item.url)  # never fetch the canonical form again
                 yield item
+        if start_phase:
+            start_phase = False
+            if config.use_sitemap:
+                await add_sitemap_urls()
         if delay > 0 and queue:
-            await asyncio.sleep(delay)
-    if report is not None:
-        report.attempted = attempted
-        report.truncated = bool(queue)
+            left = remaining()
+            await asyncio.sleep(delay if left is None else min(delay, left))
+    stats.attempted = attempted
+    stats.truncated = bool(queue)
 
 
 _WS = re.compile(r"\s+")
