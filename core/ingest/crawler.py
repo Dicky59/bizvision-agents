@@ -8,16 +8,16 @@ import asyncio
 import hashlib
 import logging
 import re
+import warnings
 import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from http.cookiejar import DefaultCookiePolicy
 from typing import Literal
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
-import trafilatura
 from lxml import html as lxml_html
 
 from core.ingest.errors import FetchError, IngestError, UnsafeUrl
@@ -25,6 +25,12 @@ from core.ingest.language import detect_language
 from core.ingest.pinned import PinnedTransport
 from core.ingest.safety import MAX_RESPONSE_BYTES, Resolver, safe_get, system_resolver
 from core.tenants.config import IngestConfig
+
+with warnings.catch_warnings():
+    # trafilatura imports urllib3's SOCKS support, which warns that PySocks is not installed.
+    # We never use that downloader (and PySocks would make it read proxy variables).
+    warnings.filterwarnings("ignore", message="SOCKS support in urllib3")
+    import trafilatura
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +53,7 @@ class CrawledPage:
     language: str | None
     content_hash: str
     is_start: bool = False  # reached through one of the configured start URLs
+    requested_url: str = ""  # the address as it was queued
 
 
 @dataclass(frozen=True)
@@ -92,6 +99,9 @@ class CrawlOptions:
     # If set: pages that redirect off the site are dropped, except start URLs, whose content is
     # kept. The predicate says whether to go on crawling a start URL's redirect target.
     adopt_redirect: Callable[[str], bool] | None = None
+    # If set: URLs with the same key are one page (see `url_key`). It is used for comparison only;
+    # requests keep the address as it was linked.
+    dedupe_key: Callable[[str], str] | None = None
 
 
 def make_client(*, allowed_ports: frozenset[int] | None = None) -> httpx.AsyncClient:
@@ -120,6 +130,25 @@ def normalize_url(url: str) -> str:
     if len(path) > 1:
         path = path.rstrip("/") or "/"
     return urlunsplit((scheme, netloc, path, parts.query, ""))
+
+
+_TRACKING_PARAMS = frozenset({"gclid", "fbclid", "msclkid"})
+
+
+def url_key(url: str) -> str:
+    """Comparison key for "is this the same page": ignores the scheme, `www.`, tracking
+    parameters, percent-encoding differences and a trailing slash."""
+    parts = urlsplit(normalize_url(url))
+    netloc = parts.netloc[4:] if parts.netloc.startswith("www.") else parts.netloc
+    path = quote(unquote(parts.path), safe="/:@!$&'()*+,;=")
+    query = urlencode(
+        [
+            (name, value)
+            for name, value in parse_qsl(parts.query, keep_blank_values=True)
+            if not name.lower().startswith("utm_") and name.lower() not in _TRACKING_PARAMS
+        ]
+    )
+    return f"{netloc}{path}" + (f"?{query}" if query else "")
 
 
 def _site(host: str | None) -> str:
@@ -346,16 +375,24 @@ async def crawl(
                 frontier.extend((c, depth + 1) for c in children)
 
     queue: list[str] = []
-    queued: set[str] = set()
+    queued: set[str] = set()  # dedupe keys
+    key = opts.dedupe_key or (lambda u: u)
 
     def enqueue(url: str) -> None:
         try:
             n = normalize_url(url)
         except ValueError:  # e.g. a link with an impossible port
             return
-        if n not in queued and wanted(n):
-            queued.add(n)
-            queue.append(n)
+        k = key(n)
+        if k not in queued:
+            if wanted(n):
+                queued.add(k)
+                queue.append(n)
+        elif n.startswith("https://"):
+            # the same page is waiting under its plain-http address: ask for the https one
+            for i, waiting in enumerate(queue):
+                if waiting.startswith("http://") and key(waiting) == k:
+                    queue[i] = n
 
     sitemap_found = False
 
@@ -450,6 +487,7 @@ async def crawl(
                 language=page.language,
                 content_hash=hashlib.sha256(page.text.encode("utf-8")).hexdigest(),
                 is_start=url in first_pages,
+                requested_url=url,
             )
         ]
 
@@ -466,6 +504,11 @@ async def crawl(
             stats.timed_out = True
         return [task.result() for task in tasks if task in done]
 
+    def keys_of(page: CrawledPage) -> set[str]:
+        if opts.dedupe_key is None:
+            return {page.url}
+        return {key(u) for u in (page.url, page.fetched_url)}
+
     while queue and attempted < config.max_pages:
         if remaining() == 0:
             stats.timed_out = True
@@ -481,10 +524,14 @@ async def crawl(
         for items in await run_batch(batch):
             for item in items:
                 if isinstance(item, CrawledPage):
-                    if item.url in emitted:
+                    same_as = keys_of(item)
+                    if not emitted.isdisjoint(same_as):
                         continue  # same canonical page reached under another URL
-                    emitted.add(item.url)
-                    queued.add(item.url)  # never fetch the canonical form again
+                    emitted.update(same_as)
+                    queued.update(same_as)  # never fetch these forms again
+                    if opts.dedupe_key is not None:
+                        # forms that were queued before we knew they are this page
+                        queue[:] = [u for u in queue if key(u) not in same_as]
                 yield item
         if start_phase:
             start_phase = False

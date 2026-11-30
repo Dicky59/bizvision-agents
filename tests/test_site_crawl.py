@@ -220,6 +220,76 @@ async def test_oversized_responses_are_refused() -> None:
     assert "ResponseTooLarge" in result.failures[0].reason
 
 
+# ---------------------------------------------------------------- one page, several addresses
+
+
+def respond(body: str | None) -> httpx.Response:
+    if body is None:
+        return httpx.Response(404)
+    return httpx.Response(200, text=body, headers={"content-type": "text/html"})
+
+
+async def test_http_and_https_links_to_one_page_are_one_request() -> None:
+    requested: list[str] = []
+    routes = {
+        "/": html_page("Etusivu", links=("/palvelut",)),
+        "/palvelut": html_page(
+            "Palvelut",
+            links=(
+                "http://www.example.com/jarjestelyt",
+                "https://example.com/jarjestelyt/",
+                "/jarjestelyt?utm_source=banneri",
+            ),
+        ),
+        "/jarjestelyt": html_page("Jarjestelyt"),
+    }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path.rstrip("/") or "/"
+        if path == "/jarjestelyt":
+            requested.append(str(req.url))
+        return respond(routes.get(path))
+
+    result = await run_site(handler)
+    assert len(requested) == 1 and requested[0].startswith("https://")
+    assert len(result.pages) == 3
+
+
+async def test_failure_of_another_form_of_a_read_page_is_not_reported() -> None:
+    """The canonical address of a page we read answers with an error."""
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/":
+            return respond(html_page("Etusivu", links=("/vanha/sivu", "/sivu")))
+        if req.url.path == "/vanha/sivu":
+            return respond(html_page("Sivu", canonical=f"{BASE}/sivu"))
+        if req.url.path == "/sivu":
+            return httpx.Response(500)
+        return httpx.Response(404)
+
+    result = await run_site(handler)
+    assert sorted(paths(result)) == ["/", "/sivu"]
+    assert result.failures == []
+
+
+async def test_redirect_target_is_not_fetched_again() -> None:
+    requested: list[str] = []
+    links = ("/a-vanha", "/b", "/c", "/d", "/e", "/uusi")
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        requested.append(path)
+        if path == "/":
+            return respond(html_page("Etusivu", links=links))
+        if path == "/a-vanha":
+            return httpx.Response(301, headers={"location": "/uusi"})
+        return respond(html_page(path) if path in (*links, "/uusi") else None)
+
+    result = await run_site(handler)
+    assert requested.count("/uusi") == 1  # reached by the redirect only
+    assert paths(result).count("/uusi") == 1
+
+
 # ---------------------------------------------------------------- deadline
 
 

@@ -20,6 +20,7 @@ from core.ingest.crawler import (
     CrawlReport,
     crawl,
     normalize_url,
+    url_key,
 )
 from core.ingest.safety import Resolver, system_resolver
 from core.tenants.config import IngestConfig
@@ -199,10 +200,12 @@ async def crawl_site(
         priority=page_priority,
         links_with_sitemap=True,
         adopt_redirect=lambda target: not is_shared_host(target),
+        dedupe_key=url_key,
     )
     report = CrawlReport()
     found: list[tuple[bool, SitePage]] = []  # (is a start page, page)
     failures: list[CrawlFailure] = []
+    read: set[str] = set()  # keys of every address that gave us a page
     started = time.monotonic()
     async for item in crawl(
         config, client, resolver=resolver, delay=delay, report=report, options=options
@@ -210,12 +213,15 @@ async def crawl_site(
         if isinstance(item, CrawledPage):
             page = SitePage(item.url, item.title, item.language, item.text[:SITE_MAX_PAGE_CHARS])
             found.append((item.is_start, page))
+            read.update(url_key(u) for u in (item.url, item.fetched_url, item.requested_url))
         elif isinstance(item, CrawlFailure):
             failures.append(item)
     # A start page stays first even if it redirected to an address that ranks low
     # (a front page that lives at /henkiloasiakkaat).
     found.sort(key=lambda f: (f[0], page_priority(f[1].url)), reverse=True)
     pages = [page for _, page in found]
+    # another form of a page we did read may have failed: that page is not missing
+    failures = [f for f in failures if url_key(f.url) not in read]
     return SiteCrawl(
         url=submitted,
         cache_key=cache_key(submitted),

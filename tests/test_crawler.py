@@ -12,6 +12,7 @@ from core.ingest.crawler import (
     parse_sitemap,
     preview,
     same_domain,
+    url_key,
 )
 from core.ingest.errors import FetchError
 from core.tenants.config import IngestConfig
@@ -87,6 +88,26 @@ def pages(items: list[CrawlItem]) -> list[CrawledPage]:
 
 def urls(items: list[CrawlItem]) -> list[str]:
     return sorted(p.url for p in pages(items))
+
+
+# ---------------------------------------------------------------- page identity
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "http://example.com/ty%C3%B6",
+        "https://www.example.com/työ/",
+        "https://example.com/ty%c3%b6?utm_source=x&fbclid=y",
+    ],
+)
+def test_url_key_joins_forms_of_one_page(other: str) -> None:
+    assert url_key(other) == url_key("https://example.com/työ")
+
+
+def test_url_key_keeps_different_pages_apart() -> None:
+    assert url_key("https://example.com/a?id=1") != url_key("https://example.com/a?id=2")
+    assert url_key("https://example.com/a") != url_key("https://shop.example.com/a")
 
 
 # ---------------------------------------------------------------- URL normalisation
