@@ -111,6 +111,8 @@ def build_report(
     config: AssessmentConfig,
     language: Lang,
     company_size: str,
+    *,
+    has_pain_point: bool,
 ) -> Report | None:
     """None if fewer than three opportunities hold up."""
     crawled = _crawled(pages)
@@ -135,6 +137,8 @@ def build_report(
         company_name=company,
         company_summary=plain_text(profile.summary),
         opportunities=[o for _, o in kept],
+        # without a concern in the form there is nothing a note could be about
+        pain_point_note=plain_text(draft.pain_point_note) if has_pain_point else "",
         where_to_start=StartHere(process_name=chosen.process_name, reason=reason),
         next_step=next_step(config, language),
         honest_note=messages.HONEST_NOTE[language],

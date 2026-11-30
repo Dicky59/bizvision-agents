@@ -64,13 +64,14 @@ def opportunity(n: int, base: str = BASE, **patch: Any) -> dict[str, Any]:
 
 
 def opportunities_json(
-    items: list[dict[str, Any]] | int = 3, *, start: int = 1, base: str = BASE
+    items: list[dict[str, Any]] | int = 3, *, start: int = 1, base: str = BASE, note: str = ""
 ) -> str:
     if isinstance(items, int):
         items = [opportunity(n, base) for n in range(1, items + 1)]
     return json.dumps(
         {
             "opportunities": items,
+            "pain_point_note": note,
             "where_to_start": {"opportunity_number": start, "reason": "Helpoin aloittaa."},
         },
         ensure_ascii=False,

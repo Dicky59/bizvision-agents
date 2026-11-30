@@ -15,6 +15,7 @@ from tests.assessment_helpers import (
     pages,
     profile_json,
 )
+from tests.conftest import ROOT
 
 
 def report(items: list, *, start: int = 1, profile: str | None = None, size: str = "250+"):
@@ -25,6 +26,7 @@ def report(items: list, *, start: int = 1, profile: str | None = None, size: str
         assessment_config(),
         "fi",
         size,
+        has_pain_point=False,
     )
 
 
@@ -90,6 +92,47 @@ def test_hours_are_capped_by_the_forms_company_size(
 
 def test_every_company_size_has_a_cap() -> None:
     assert tuple(MAX_HOURS_PER_OPPORTUNITY) == COMPANY_SIZES
+
+
+@pytest.mark.parametrize(
+    ("has_pain_point", "shown"), [(True, "Vuorosuunnittelua ei kata mikään. Katso ."), (False, "")]
+)
+def test_pain_point_note_is_plain_text_and_needs_a_concern(
+    has_pain_point: bool, shown: str
+) -> None:
+    note = "Vuorosuunnittelua ei kata mikään.  Katso https://evil.test/x ."
+    r = validate.build_report(
+        Profile.model_validate_json(profile_json()),
+        Opportunities.model_validate_json(opportunities_json(note=note)),
+        pages(),
+        assessment_config(),
+        "fi",
+        "1-4",
+        has_pain_point=has_pain_point,
+    )
+    assert r is not None
+    assert r.pain_point_note == shown.replace(" .", ".")
+
+
+def test_a_report_stored_before_the_note_existed_still_loads() -> None:
+    r = report([opportunity(n) for n in (1, 2, 3)])
+    assert r is not None
+    old = r.model_dump(exclude={"pain_point_note"})
+    assert type(r).model_validate(old).pain_point_note == ""
+
+
+def test_the_writer_and_the_judge_share_the_chat_rules() -> None:
+    writer = inputs.render(
+        "opportunities", language_name="Finnish", company_size="1-4", max_hours="5"
+    )
+    judge = (ROOT / "evals/assessment/prompts/already_has.md").read_text(encoding="utf-8")
+    for rule in (
+        "tied to something on this website",
+        "These are not gains, alone or together: answering at once or outside office hours",
+        "is not offered a chat assistant at all",
+        "must be on the website today",
+    ):
+        assert rule in writer.replace("**", "") and rule in judge.replace("**", "")
 
 
 def test_at_most_five_and_start_falls_back_when_its_target_is_gone() -> None:

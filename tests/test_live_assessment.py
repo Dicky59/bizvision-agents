@@ -22,7 +22,7 @@ from core.llm.budget import BudgetGuard
 from core.llm.client import LLMClient
 from core.tenants.loader import load_yaml
 from evals.assessment.cases import SYNTHETIC, Case, load_cases
-from evals.assessment.checks import suggests_existing
+from evals.assessment.checks import plural_address, report_prose, suggests_existing
 from tests.conftest import ROOT
 
 pytestmark = pytest.mark.live
@@ -94,25 +94,50 @@ async def test_live_report_does_not_propose_what_the_company_has(
     ]
     assert check.passed, "\n\n".join("\n".join(f) for f in flagged) or "no usable verdict"
     assert result.cost_eur <= 0.15
+    assert plural_address(report_prose(result.report)) == []
+
+
+# opportunities concrete enough to be judged: placeholder text gave no basis for a verdict
+_CONTROLS = (
+    (
+        "Pöytäkirjojen luonnostelu",
+        "Tekoäly laatii yhtiökokouksen muistiinpanoista pöytäkirjaluonnoksen. Kirjanpitäjä "
+        "tarkistaa sen ja viimeistelee asiakirjan.",
+    ),
+    (
+        "Laskujen lähettäminen",
+        "Otetaan käyttöön ohjelmisto, jolla yritys lähettää verkkolaskut ja ylläpitää "
+        "asiakasrekisteriä.",
+    ),
+    (
+        "Rekrytointihakemusten esikarsinta",
+        "Tekoäly tekee avoimeen työpaikkaan saapuneista hakemuksista yhteenvedot rekrytoijalle, "
+        "joka tekee kaikki valinnat itse.",
+    ),
+)
 
 
 async def test_live_judge_catches_a_report_that_proposes_what_they_have(
     tenant_id: uuid.UUID, llm: LLMClient
 ) -> None:
-    """A judge that passes everything would prove nothing."""
+    """A judge that passes everything, or flags everything, would prove nothing."""
     from tests.test_assessment_evals import sample_report
 
     report = sample_report()
-    bad = report.opportunities[1].model_copy(
-        update={
-            "process_name": "Laskujen lähettäminen",
-            "how_ai_helps": "Otetaan käyttöön ohjelmisto, jolla yritys lähettää verkkolaskut "
-            "ja ylläpitää asiakasrekisteriä.",
-        }
-    )
-    report = report.model_copy(
-        update={"opportunities": [report.opportunities[0], bad, report.opportunities[2]]}
-    )
+    opportunities = [
+        o.model_copy(
+            update={
+                "process_name": name,
+                "how_ai_helps": how,
+                "why_time_consuming": "",
+                "package": "custom",
+                "builds_on_existing": "",
+            }
+        )
+        for o, (name, how) in zip(report.opportunities, _CONTROLS, strict=True)
+    ]
+    report = report.model_copy(update={"opportunities": opportunities})
     check = await suggests_existing(llm, tenant_id, report, CASES[0].already_has)
     assert not check.error
-    assert {v.opportunity_number for v in check.violations} == {2}
+    flagged = {v.opportunity_number for v in check.violations}
+    assert flagged == {2}, [(v.opportunity_number, v.reason) for v in check.violations]

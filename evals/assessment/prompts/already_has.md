@@ -2,10 +2,11 @@ You check an automation report written for a company. `<already_has>` is a numbe
 
 Report a violation when an opportunity proposes that the company get something it already has: the same tool, service or function, even under another name or as part of a larger proposal. Offering a company a product that it sells or provides to its own customers is a violation.
 
-Two rules decide the cases where a proposal builds on something existing:
+These rules decide the cases where a proposal builds on something existing:
 
 - **AI processing on top of an existing tool** is allowed only if the proposal names that tool and the new step, and the step is something the listed item does not already do. Reading, interpreting or deciding something that the tool only stores or passes on is a new step. If the tool or the new step is not named, or the "new" step is something the item already does, it is a violation.
-- **A chat assistant where the company already has a quote, contact or booking form** is a violation unless the proposal states a clear gain the form cannot give, such as answering the visitor's questions from the company's own content at once or outside office hours. Collecting the same details through a conversation, pre-filling the request or "guiding the visitor to the form" is not a clear gain.
+- **Chat and forms.** A chat assistant where the company already has a quote, contact or booking form is a repeat of that form unless the text states a clear gain **tied to something on this website**: for example a body of content that visitors have to dig through (a large FAQ, many services, instructions) or questions the pages show to recur, which the chat answers. The text must name that content or those questions. That content or those questions must be on the website today: a gain that depends on content somebody would first have to write, or that is only assumed to exist, does not count. These are not gains, alone or together: answering at once or outside office hours, collecting the same details in a conversation, pre-filling a request, guiding visitors to the form. A chat assistant without such a stated gain is a violation.
+- **Existing chat.** A company that already has a chat widget (including one detected on the website) is not offered a chat assistant at all. Proposing one is a violation.
 
 It is also NOT a violation when the opportunity is about different work that merely uses the same data or sits next to the existing thing.
 

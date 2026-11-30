@@ -1,6 +1,7 @@
 """Does a report propose something the company already has? That shows the site was not really
 read. It is a question of meaning, so an LLM judges it; string matching cannot."""
 
+import re
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,8 +14,56 @@ from core.llm.client import LLMClient
 from core.llm.types import Message
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
-DEFAULT_JUDGE_MODEL = "claude-haiku-5-5"
+# Haiku gave opposite verdicts on one report within an hour
+DEFAULT_JUDGE_MODEL = "claude-sonnet-5-5"
 _TAGS = ("already_has", "report")
+
+
+# Finnish plural address. The report uses the informal singular.
+_PLURAL_WORDS = re.compile(
+    r"\b(?:te|teidän|teidät|teille|teillä|teiltä|teitä|teihin|teistä|teissä|teiksi"
+    # Finnish words ending in -tte are, nearly always, verbs in the second person plural
+    r"|[a-zåäö]{2,}tte(?:kö|ko|kin|han|hän)?)\b",
+    re.IGNORECASE,
+)
+# the possessive ending: "sivustonne", "yrityksessänne"
+_NNE = re.compile(r"\b[a-zåäö-]{3,}nne\b", re.IGNORECASE)
+# words that end in -nne by themselves, also as the tail of a compound ("viestiliikenne")
+_NNE_WORDS = (
+    "rakenne",
+    "liikenne",
+    "asenne",
+    "tunne",
+    "ranne",
+    "jänne",
+    "lyhenne",
+    "tilanne",
+    "luonne",
+)
+# adverbs, and negated or imperative verb forms ("ei vähenne")
+_NNE_EXACT = frozenset(
+    "tänne sinne minne jonne tuonne kunne vähenne paranne pienenne lyhenne kasvanne etene "
+    "mene pane".split()
+)
+
+
+def plural_address(text: str) -> list[str]:
+    """Words that address the reader in the plural. A heuristic: it can miss forms (the
+    imperative "ottakaa", a possessive with a further ending)."""
+    found = [m.group(0) for m in _PLURAL_WORDS.finditer(text)]
+    for m in _NNE.finditer(text):
+        word = m.group(0).casefold()
+        if word not in _NNE_EXACT and not word.endswith(_NNE_WORDS):
+            found.append(m.group(0))
+    return found
+
+
+def report_prose(report: Report) -> str:
+    """Every model-written sentence of a report."""
+    parts = [report.company_summary, report.pain_point_note, report.where_to_start.reason]
+    for o in report.opportunities:
+        parts += [o.process_name, o.why_time_consuming, o.how_ai_helps, o.builds_on_existing]
+    return "\n".join(parts)
 
 
 class Judgement(BaseModel):
@@ -73,7 +122,7 @@ async def suggests_existing(
         ],
         system=prompts.render(PROMPTS_DIR, "already_has"),
         model=model,
-        max_tokens=2000,
+        max_tokens=3000,
         output_schema=_Verdict.model_json_schema(),
     )
     if result.stop_reason in ("refusal", "max_tokens"):

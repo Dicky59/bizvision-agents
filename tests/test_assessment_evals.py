@@ -12,7 +12,7 @@ from agents.assessment.schemas import Opportunities, Profile, Report
 from core.llm.budget import BudgetGuard
 from core.llm.client import LLMClient
 from evals.assessment.cases import SYNTHETIC, load_cases
-from evals.assessment.checks import suggests_existing
+from evals.assessment.checks import plural_address, report_prose, suggests_existing
 from tests.assessment_helpers import (
     ScriptedStops,
     assessment_config,
@@ -32,6 +32,7 @@ def sample_report() -> Report:
         assessment_config(),
         "fi",
         "5-19",
+        has_pain_point=False,
     )
     assert report is not None
     return report
@@ -100,3 +101,27 @@ async def test_no_usable_verdict_never_passes(
 ) -> None:
     check, _ = await judge(sessionmaker, tenant_id, script, ["Laskutus"])
     assert check.error and not check.passed
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("Teillä on jo ohjelmisto, ja voitte laajentaa sitä.", ["Teillä", "voitte"]),
+        ("Sivustonne kertoo, että asiakkaanne soittavat teiltä.", ["teiltä", "Sivustonne",
+         "asiakkaanne"]),
+        ("Verkkosivunne ohjaa yrityksessänne.", ["Verkkosivunne", "yrityksessänne"]),
+        ("Sivusi mukaan keräätte aineiston. Laaditteko sen käsin?", ["keräätte", "Laaditteko"]),
+        ("Tuote, osoite ja esite: tuotteiden käsittely, raportteja ja laitteet.", []),
+        ("Sinulla on sivustosi, ja voit laajentaa sitä.", []),
+        # words that merely end in -nne
+        ("Viestiliikenne, tilanne ja rakenne: työ ei vähenne, eikä se mene sinne tänne.", []),
+        ("Tekoäly tunnistaa tunteen, ja tunne sekä työn luonne säilyvät.", []),
+    ],
+)  # fmt: skip
+def test_plural_address(text: str, words: list[str]) -> None:
+    assert plural_address(text) == words
+
+
+def test_report_prose_covers_every_model_written_field() -> None:
+    report = sample_report().model_copy(update={"pain_point_note": "Teillä."})
+    assert plural_address(report_prose(report)) == ["Teillä"]

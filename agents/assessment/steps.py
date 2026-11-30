@@ -99,7 +99,13 @@ async def write_report(
             continue
         readable = True
         report = validate.build_report(
-            profile, draft, pages, config, language, visitor.company_size
+            profile,
+            draft,
+            pages,
+            config,
+            language,
+            visitor.company_size,
+            has_pain_point=bool((visitor.pain_point or "").strip()),
         )
         if report is not None:
             return report

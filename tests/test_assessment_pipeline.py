@@ -108,12 +108,15 @@ async def run(
 async def test_ready_stores_result_preview_cost_and_usage(
     sessionmaker: SM, tenant_id: uuid.UUID, base: str
 ) -> None:
-    provider = ScriptedStops(profile_json(base), opportunities_json(base=base))
+    provider = ScriptedStops(
+        profile_json(base), opportunities_json(base=base, note="Vuoroja ei katettu.")
+    )
     result, row = await run(sessionmaker, tenant_id, base, provider)
     assert result.status == "ready" and row.status == "ready" and row.error_code is None
     assert row.completed_at is not None and row.heartbeat_at is not None
     assert row.result is not None and row.preview is not None
     assert row.result["kind"] == "report" and len(row.result["opportunities"]) == 3
+    assert row.result["pain_point_note"] == "Vuoroja ei katettu."  # the row names a concern
     assert "opportunities" not in row.preview and len(row.preview["other_titles"]) == 2
     async with sessionmaker() as s:
         usage = list(

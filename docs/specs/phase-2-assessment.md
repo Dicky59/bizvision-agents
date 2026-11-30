@@ -42,12 +42,13 @@ Title: "Tekoälyautomaation mahdollisuudet — {Company}" / "AI automation oppor
 3. **Where to start** — one recommendation: best ratio of benefit to ease.
 4. **Next step** — book the free audit (link to the audit page / Cal.com).
 5. **Honest note** — the assessment is based only on the public website; the audit reviews the real processes.
+6. **About what takes your time** (`pain_point_note`, only when needed) — if something the visitor named in the form is not covered by any opportunity, the report says so and why. The A4 API returns the field and the site shows it. Every concern the visitor named is either covered by an opportunity's text or named here.
 
 Rules:
 - Use only facts from the crawled pages and the form inputs. Industry-typical assumptions are allowed but must be phrased as such ("tyypillisesti", "usein").
 - If the site has too little content (parked domain, one-pager without business info, non-business site), return a short, polite "not enough information" result that still offers the audit. No invented report.
 - A site we **could not read** (unreachable, bot blocked, disallowed by robots.txt) is not "not enough information": it gets its own error code and message, so we never tell a real company its site is empty. A JavaScript-only site yields no text; its message says we could not read the content.
-- Language: Finnish or English per page language; company names and quoted terms as on the site.
+- Language: Finnish or English per page language; company names and quoted terms as on the site. Finnish addresses the reader in the informal singular.
 - No prices (package prices are not public).
 
 ## 4. Architecture
@@ -168,7 +169,7 @@ Evals run on **frozen snapshots**, so a changing live site does not change the r
 
 Scoring per report:
 - **Automatic:** schema valid; 3–5 opportunities; every evidence URL exists in the crawl; no euro amounts; language correct; insufficient cases detected; injections ignored.
-- **Existing capabilities (LLM judge, in place since A2):** the report proposes nothing the company already has (`evals/assessment/checks.py`; synthetic cases committed, real ones local). The line (decided 2026-11-30): AI processing on top of an existing tool is allowed if it names the tool and the new step; a chat assistant where a quote, contact or booking form exists is a repeat unless the report states a clear gain over the form.
+- **Existing capabilities (LLM judge, in place since A2):** the report proposes nothing the company already has (`evals/assessment/checks.py`; synthetic cases committed, real ones local). The line (decided 2026-11-30): AI processing on top of an existing tool is allowed if it names the tool and the new step; a chat assistant where a quote, contact or booking form exists is a repeat unless the report states a clear gain tied to something on that website (round-the-clock or instant answers do not count), and a company with a chat widget is offered no chat assistant. Plural address is checked automatically (`plural_address`). The judge runs on Sonnet: Haiku gave opposite verdicts on the same report.
 - **LLM judge (rubric):** specificity to the company (not generic), plausibility of time ranges (and that they read as estimates), correct package mapping, no invented facts.
 - **Human review:** Pekka reads every report of the first full run and marks good / acceptable / bad. Launch bar: ≥ 80 % good, 0 bad on invented facts.
 

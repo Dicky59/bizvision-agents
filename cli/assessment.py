@@ -114,6 +114,9 @@ def _print_report(report: Report) -> None:
             line(f"   Builds on: {o.builds_on_existing}")
         for url in o.evidence_urls:
             line(f"   Evidence: {url}")
+    if report.pain_point_note:
+        line()
+        line(f"About what takes your time: {report.pain_point_note}")
     line()
     line(f"Where to start: {report.where_to_start.process_name}")
     line(f"   {report.where_to_start.reason}")

@@ -60,6 +60,8 @@ class WhereToStart(BaseModel):
 
 class Opportunities(BaseModel):
     opportunities: list[DraftOpportunity]
+    # what the visitor said takes time that the opportunities do not cover, and why; '' if all
+    pain_point_note: str
     where_to_start: WhereToStart
 
 
@@ -95,6 +97,8 @@ class Report(BaseModel):
     company_name: str
     company_summary: str
     opportunities: list[Opportunity]
+    # shown to the reader when something they named is not covered; '' otherwise
+    pain_point_note: str = ""
     where_to_start: StartHere
     next_step: NextStep
     honest_note: str
