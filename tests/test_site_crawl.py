@@ -6,12 +6,12 @@ import httpx
 import pytest
 
 from core.ingest.crawler import CrawlFailure, CrawlOptions, CrawlReport, crawl
+from core.ingest.selection import page_priority
 from core.ingest.site_crawl import (
     SITE_MAX_PAGE_CHARS,
     SiteCrawl,
     cache_key,
     crawl_site,
-    page_priority,
     start_urls_for,
 )
 from core.tenants.config import IngestConfig
@@ -84,7 +84,7 @@ def test_start_urls_are_homepage_plus_deeper_page_except_on_shared_hosts() -> No
 async def test_useful_pages_win_over_a_blog_heavy_sitemap() -> None:
     posts = [f"/blogi/kirjoitus-{i}" for i in range(30)]
     routes: dict = {
-        "/": html_page("Etusivu", links=("/palvelut", "/yhteystiedot")),
+        "/": html_page("Etusivu", body_links=("/palvelut", "/yhteystiedot")),
         "/palvelut": html_page("Palvelut"),
         "/yhteystiedot": html_page("Yhteystiedot"),
         "/meista": html_page("Meista"),
@@ -288,6 +288,118 @@ async def test_redirect_target_is_not_fetched_again() -> None:
     result = await run_site(handler)
     assert requested.count("/uusi") == 1  # reached by the redirect only
     assert paths(result).count("/uusi") == 1
+
+
+# ---------------------------------------------------------------- which pages get a slot
+
+
+def short_page(title: str, text: str, nav: tuple[tuple[str, str], ...] = ()) -> str:
+    menu = "".join(f'<a href="{href}">{label}</a>' for href, label in nav)
+    return (
+        f"<html lang='fi'><head><title>{title}</title></head><body><nav>{menu}</nav>"
+        f"<main><p>{text}</p></main></body></html>"
+    )
+
+
+async def test_menu_pages_win_over_keyword_articles() -> None:
+    """A service page named with the industry's own word has no keyword in its address."""
+    article = "/nain-valitset-oikean-palvelun-yrityksellesi"
+    routes: dict = {
+        "/": html_page("Etusivu", links=("/kirjanpito", "/palkanlaskenta"), body_links=(article,)),
+        "/kirjanpito": html_page("Kirjanpito"),
+        "/palkanlaskenta": html_page("Palkanlaskenta"),
+        article: html_page("Opas"),
+    }
+    result = await run_site(Site(routes).handler, max_pages=3)
+    assert paths(result) == ["/", "/kirjanpito", "/palkanlaskenta"]
+    assert page_priority(f"{BASE}/kirjanpito", in_nav=True) > page_priority(BASE + "/hinnasto")
+    assert page_priority(f"{BASE}{article}") < page_priority(f"{BASE}/jokin")
+
+
+@pytest.mark.parametrize(
+    ("path", "title", "head"),
+    [
+        ("/nain-saastat-aikaa-taloushallinnossa", "Opas", ""),
+        ("/a", "Kannattaako kirjanpito ulkoistaa?", ""),
+        ("/a", "Miten valita tilitoimisto | Firma Oy", ""),
+        (
+            "/a",
+            "Opas",
+            '<script type="application/ld+json">{"@graph":[{"@type":"BlogPosting"}]}</script>',
+        ),
+    ],
+)
+async def test_only_one_article_gets_a_slot(path: str, title: str, head: str) -> None:
+    first, second = f"{path}-1", f"{path}-2"
+    others = ("/x", "/y")
+    routes: dict = {"/": html_page("Etusivu", body_links=(first, second, *others))}
+    routes.update({p: html_page(title, head=head) for p in (first, second)})
+    routes.update({p: html_page(p) for p in others})
+    result = await run_site(Site(routes).handler)
+    assert len([p for p in paths(result) if p in (first, second)]) == 1
+    assert set(others) <= set(paths(result))
+    assert [reason for _, reason in result.skipped] == ["article"]
+
+
+async def test_articles_in_the_menu_are_not_capped() -> None:
+    slugs = ("/yrityksen-koko-talous-yhdesta-paikasta", "/apua-arjen-paperit-ja-palkat")
+    routes: dict = {"/": html_page("Etusivu", links=slugs)}
+    routes.update({p: html_page("Mita teemme?") for p in slugs})
+    result = await run_site(Site(routes).handler)
+    assert sorted(paths(result)) == sorted(("/", *slugs))
+
+
+async def test_thin_and_menu_pages_free_their_slot_for_other_pages() -> None:
+    menu = tuple(
+        (f"/m{i}", f"Valikon pitka linkkiteksti numero {i} palveluihin") for i in range(12)
+    )
+    menu_text = "</p><p>".join(label for _, label in menu)
+    routes: dict = {
+        "/": html_page("Etusivu", body_links=("/palvelut", "/tarjouspyynto", "/z-sivu")),
+        "/palvelut": short_page("Palvelut", menu_text, menu),
+        "/tarjouspyynto": short_page("Tarjouspyynto", "Jata tarjouspyynto."),
+        "/z-sivu": html_page("Z"),
+    }
+    result = await run_site(Site(routes).handler, max_pages=2)
+    assert paths(result) == ["/", "/z-sivu"]
+    assert sorted((httpx.URL(u).path, r) for u, r in result.skipped) == [
+        ("/palvelut", "thin"),
+        ("/tarjouspyynto", "thin"),
+    ]
+
+
+async def test_short_start_page_is_kept() -> None:
+    result = await run_site(Site({"/": short_page("Firma", "Putkityot Tampereella.")}).handler)
+    assert paths(result) == ["/"] and result.outcome == "ok"
+
+
+async def test_thin_pages_are_used_when_there_is_nothing_else() -> None:
+    """The front page has no text; a tiny site must not read as unreadable."""
+    routes: dict = {
+        "/": "<html><body><nav><a href='/meista'></a></nav></body></html>",
+        "/meista": short_page("Meista", "Putkityot Tampereella."),
+    }
+    result = await run_site(Site(routes).handler)
+    assert result.outcome == "ok" and paths(result) == ["/meista"]
+
+
+async def test_failed_pages_do_not_use_up_slots_but_attempts_are_bounded() -> None:
+    dead = tuple(f"/palvelut-{i}" for i in range(20))
+    site = Site({"/": html_page("Etusivu", body_links=("/a", *dead)), "/a": html_page("A")})
+    result = await run_site(site.handler, max_pages=3)
+    assert paths(result) == ["/"]
+    pages_asked = [p for p in site.requests if p not in ("/robots.txt", "/sitemap.xml")]
+    assert len(pages_asked) == 8  # 3 slots + 5 extra attempts
+
+    site = Site(
+        {
+            "/": html_page("Etusivu", body_links=("/palvelut-0", "/a", "/b")),
+            "/a": html_page("A"),
+            "/b": html_page("B"),
+        }
+    )
+    result = await run_site(site.handler, max_pages=3)
+    assert paths(result) == ["/", "/a", "/b"]
 
 
 # ---------------------------------------------------------------- deadline

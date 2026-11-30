@@ -27,15 +27,18 @@ def html_page(
     canonical: str | None = None,
     lang: str | None = "fi",
     extra: str = "",
+    body_links: tuple[str, ...] = (),
+    head: str = "",
 ) -> str:
     paras = "".join(f"<p>{title} kappale {i}. {SENTENCE * 3}</p>" for i in range(4))
+    body = "".join(f'<p><a href="{h}">lue lisää</a></p>' for h in body_links)
     canon = f'<link rel="canonical" href="{canonical}">' if canonical else ""
     nav = "".join(f'<a href="{h}">linkki</a>' for h in links)
     lang_attr = f' lang="{lang}"' if lang else ""
     return (
-        f"<html{lang_attr}><head><title>{title}</title>{canon}</head><body>"
+        f"<html{lang_attr}><head><title>{title}</title>{canon}{head}</head><body>"
         f"<nav>{nav}</nav><main><h1>{title}</h1>{paras}<h2>Hinta</h2>"
-        f"<ul><li>Perus 990 €</li></ul>{extra}</main></body></html>"
+        f"<ul><li>Perus 990 €</li></ul>{body}{extra}</main></body></html>"
     )
 
 

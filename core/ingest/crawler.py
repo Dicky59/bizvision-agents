@@ -6,14 +6,15 @@ All network access goes through `core.ingest.safety.safe_get`. The httpx client 
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 import warnings
 import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.cookiejar import DefaultCookiePolicy
-from typing import Literal
+from typing import Literal, Protocol
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
@@ -54,6 +55,8 @@ class CrawledPage:
     content_hash: str
     is_start: bool = False  # reached through one of the configured start URLs
     requested_url: str = ""  # the address as it was queued
+    nav_labels: frozenset[str] = frozenset()  # link texts of the page's navigation, casefolded
+    schema_types: frozenset[str] = frozenset()  # JSON-LD @type values
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,16 @@ class CrawlReport:
     timed_out: bool = False
     robots_blocked: int = 0
     ok_responses: int = 0
+    # pages a selector turned down, with the reason ("duplicate" for a second copy of a page)
+    skipped: list[tuple[CrawledPage, str]] = field(default_factory=list)
+
+
+class Selector(Protocol):
+    """Chooses pages in a crawl with few slots (see `core.ingest.selection`)."""
+
+    def observe(self, url: str, page: "PageData", *, is_start: bool) -> None: ...
+    def priority(self, url: str) -> float: ...  # higher is fetched earlier
+    def reject(self, page: CrawledPage) -> str | None: ...
 
 
 @dataclass(frozen=True)
@@ -94,7 +107,10 @@ class CrawlOptions:
     max_response_bytes: int = MAX_RESPONSE_BYTES
     max_sitemaps: int = MAX_SITEMAPS
     skip_pdfs: bool = False
-    priority: Callable[[str], float] | None = None  # higher is fetched earlier
+    selector: Selector | None = None
+    # If set: `max_pages` limits the pages yielded and this limits the fetches, so a page that
+    # fails or is rejected does not use up a slot. If not, `max_pages` limits the fetches.
+    max_attempts: int | None = None
     links_with_sitemap: bool = False  # follow page links even when a sitemap was found
     # If set: pages that redirect off the site are dropped, except start URLs, whose content is
     # kept. The predicate says whether to go on crawling a start URL's redirect target.
@@ -213,6 +229,36 @@ class PageData:
     language: str | None
     canonical: str | None
     links: list[str]
+    nav_links: tuple[str, ...] = ()
+    nav_labels: frozenset[str] = frozenset()
+    schema_types: frozenset[str] = frozenset()
+
+
+# links in a menu: <nav>, <header> or role=navigation, but not the footer's
+_NAV_ANCHORS = (
+    "//a[@href][ancestor::nav or ancestor::header or ancestor::*[@role='navigation']]"
+    "[not(ancestor::footer)]"
+)
+
+
+def _schema_types(tree: lxml_html.HtmlElement) -> frozenset[str]:
+    found: set[str] = set()
+    for script in tree.xpath("//script[@type='application/ld+json']/text()"):
+        try:
+            pending: list[object] = [json.loads(script)]
+        except (ValueError, RecursionError):
+            continue
+        while pending:
+            node = pending.pop()
+            if isinstance(node, list):
+                pending.extend(node)
+            elif isinstance(node, dict):
+                kind = node.get("@type")
+                found.update(
+                    k for k in (kind if isinstance(kind, list) else [kind]) if isinstance(k, str)
+                )
+                pending.extend(node.values())
+    return frozenset(found)
 
 
 def extract_page(html_text: str, page_url: str) -> PageData | None:
@@ -237,6 +283,13 @@ def extract_page(html_text: str, page_url: str) -> PageData | None:
             canonical = _join(page_url, link.get("href"))
             break
     links = [u for h in tree.xpath("//a/@href") if (u := _join(page_url, h)) is not None]
+    anchors = tree.xpath(_NAV_ANCHORS)
+    joined = (_join(page_url, a.get("href")) for a in anchors)
+    nav_links = tuple(u for u in joined if u is not None)
+    nav_labels = frozenset(
+        label for a in anchors if (label := " ".join(a.text_content().split()).casefold())
+    )
+    schema_types = _schema_types(tree)
     title = ""
     meta = trafilatura.extract_metadata(html_text)
     if meta is not None and meta.title:
@@ -245,9 +298,8 @@ def extract_page(html_text: str, page_url: str) -> PageData | None:
         t = tree.xpath("//title/text()")
         title = t[0].strip() if t else ""
     cleaned = (text or "").strip()
-    if not cleaned:
-        return PageData(title, "", None, canonical, links)
-    return PageData(title, cleaned, detect_language(cleaned, lang_attr), canonical, links)
+    language = detect_language(cleaned, lang_attr) if cleaned else None
+    return PageData(title, cleaned, language, canonical, links, nav_links, nav_labels, schema_types)
 
 
 # ---------------------------------------------------------------- crawler
@@ -416,7 +468,7 @@ async def crawl(
     first_pages = set(queue)
     # Prioritised or redirect-following crawls fetch the start pages first: their links and
     # redirect target decide what comes next.
-    start_phase = opts.priority is not None or opts.adopt_redirect is not None
+    start_phase = opts.selector is not None or opts.adopt_redirect is not None
     if config.use_sitemap and not start_phase:
         await add_sitemap_urls()
 
@@ -460,6 +512,8 @@ async def crawl(
         except Exception as e:  # a page we cannot parse must not end the crawl
             log.info("extraction failed: %s", type(e).__name__)
             page = None
+        if page is not None and opts.selector is not None:
+            opts.selector.observe(url, page, is_start=url in first_pages)
         if page is None or not page.text:
             # a page without text can still carry the site's navigation
             if page is not None and opts.links_with_sitemap:
@@ -488,6 +542,8 @@ async def crawl(
                 content_hash=hashlib.sha256(page.text.encode("utf-8")).hexdigest(),
                 is_start=url in first_pages,
                 requested_url=url,
+                nav_labels=page.nav_labels,
+                schema_types=page.schema_types,
             )
         ]
 
@@ -509,16 +565,19 @@ async def crawl(
             return {page.url}
         return {key(u) for u in (page.url, page.fetched_url)}
 
-    while queue and attempted < config.max_pages:
+    attempt_limit = opts.max_attempts or config.max_pages
+    kept = 0  # pages yielded
+    while queue and kept < config.max_pages and attempted < attempt_limit:
         if remaining() == 0:
             stats.timed_out = True
             break
         if start_phase:
-            size = min(len(queue), config.max_pages - attempted)  # only start URLs so far
+            size = min(len(queue), config.max_pages)  # only start URLs so far
         else:
-            if opts.priority is not None:
-                queue.sort(key=opts.priority, reverse=True)  # stable: ties keep their order
-            size = min(concurrency, config.max_pages - attempted, len(queue))
+            if opts.selector is not None:
+                queue.sort(key=opts.selector.priority, reverse=True)  # stable: ties stay put
+            slots = config.max_pages - kept
+            size = min(concurrency, slots, attempt_limit - attempted, len(queue))
         batch, queue[:] = queue[:size], queue[size:]
         attempted += len(batch)
         for items in await run_batch(batch):
@@ -526,12 +585,21 @@ async def crawl(
                 if isinstance(item, CrawledPage):
                     same_as = keys_of(item)
                     if not emitted.isdisjoint(same_as):
-                        continue  # same canonical page reached under another URL
+                        # same canonical page reached under another URL
+                        if opts.selector is not None:
+                            stats.skipped.append((item, "duplicate"))
+                        continue
                     emitted.update(same_as)
                     queued.update(same_as)  # never fetch these forms again
                     if opts.dedupe_key is not None:
                         # forms that were queued before we knew they are this page
                         queue[:] = [u for u in queue if key(u) not in same_as]
+                    if opts.selector is not None:
+                        reason = opts.selector.reject(item)
+                        if reason is not None:
+                            stats.skipped.append((item, reason))
+                            continue
+                    kept += 1
                 yield item
         if start_phase:
             start_phase = False

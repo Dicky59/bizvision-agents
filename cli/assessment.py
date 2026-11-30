@@ -32,6 +32,8 @@ def _report(result: SiteCrawl) -> None:
         typer.echo(f"  title: {_printable(page.title) or '(none)'}")
         typer.echo(f"  language: {page.language or '?'}   chars: {len(page.text)}")
         typer.echo(f"  {_printable(preview(page.text))}")
+    for url, reason in result.skipped:
+        typer.echo(f"\n[skipped: {reason}] {_printable(url)}")
     for failure in result.failures:
         typer.echo(f"\n[failed] {_printable(failure.url)}")
         typer.echo(f"  {_printable(failure.reason)}")

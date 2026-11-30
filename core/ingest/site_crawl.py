@@ -6,9 +6,9 @@ have passed `parse_visitor_url`, and the client should be
 """
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -23,9 +23,11 @@ from core.ingest.crawler import (
     url_key,
 )
 from core.ingest.safety import Resolver, system_resolver
+from core.ingest.selection import PageSelector
 from core.tenants.config import IngestConfig
 
 SITE_MAX_PAGES = 10
+SITE_EXTRA_ATTEMPTS = 5  # fetches beyond the page limit, to refill lost slots
 SITE_DEADLINE_S = 25.0
 SITE_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 SITE_MAX_SITEMAPS = 5
@@ -50,36 +52,6 @@ SHARED_HOSTS = (
 )
 
 _BLOCKED_STATUSES = frozenset({401, 403, 429})
-_DEPTH_PENALTY = 1.5  # per path segment after the first
-_SECTION_SLUG_WORDS = 3
-_ARTICLE_SLUG_FACTOR = 0.3
-
-# (score, word prefixes), fi / en / sv
-_WANTED: tuple[tuple[float, tuple[str, ...]], ...] = (
-    (
-        5.0,
-        ("palvelu", "tuote", "tuotte", "ratkaisu", "service", "product", "solution")
-        + ("tjanst", "tjänst", "produkt"),
-    ),
-    (
-        4.0,
-        ("yritys", "yrityks", "meist", "about", "company", "om-oss", "foretag", "företag"),
-    ),
-    (
-        3.0,
-        ("yhtey", "contact", "kontakt", "ajanvaraus", "varaa", "tarjous", "tarjouspyy")
-        + ("booking", "quote", "offert"),
-    ),
-    (1.0, ("hinn", "pricing", "price", "referenss", "asiakkaa", "toimiala", "kohde")),
-)
-_UNWANTED_PREFIXES = (
-    ("blog", "uutis", "uutinen", "news", "ajankohtais", "artikkel", "article", "nyhet")
-    + ("tietosuoja", "privacy", "cookie", "eväste", "evaste", "integritet", "dataskydd")
-    + ("kayttoehdot", "käyttöehdot", "toimitusehdot", "terms", "rekry", "career", "tyopaik")
-    + ("työpaik", "avoimet", "lediga", "login", "kirjaudu", "ostoskori", "checkout")
-    + ("wp-content", "wp-json", "category", "kategoria", "author")
-)
-_UNWANTED_WORDS = frozenset({"ura", "jobs", "tag", "tags", "page", "cart", "kassa", "feed"})
 
 
 def _without_www(host: str) -> str:
@@ -101,30 +73,6 @@ def cache_key(url: str) -> str:
     parts = urlsplit(normalize_url(url))
     netloc = _without_www(parts.netloc)
     return f"{netloc}{parts.path}" + (f"?{parts.query}" if parts.query else "")
-
-
-def page_priority(url: str) -> float:
-    """Higher is more likely to say what the company does."""
-    parts = urlsplit(url)
-    segments = [s for s in unquote(parts.path).lower().split("/") if s]
-    if not segments and not parts.query:
-        return 100.0
-    penalty = _DEPTH_PENALTY * max(0, len(segments) - 1) + (2.0 if parts.query else 0.0)
-    best = 0.0
-    for segment in segments:
-        segment = segment.rsplit(".", 1)[0] or segment  # drop .html / .php
-        tokens = segment.replace("_", "-").split("-")
-        words = [segment, *tokens]
-        if any(w in _UNWANTED_WORDS or w.startswith(_UNWANTED_PREFIXES) for w in words):
-            return -10.0 - penalty
-        # A section is named "palvelut" or "tietoa-meista". A long or numbered slug that mentions
-        # a keyword is an article or a campaign.
-        article = len(tokens) > _SECTION_SLUG_WORDS or any(t.isdigit() for t in tokens)
-        factor = _ARTICLE_SLUG_FACTOR if article else 1.0
-        for score, prefixes in _WANTED:
-            if any(w.startswith(prefixes) for w in words):
-                best = max(best, score * factor)
-    return best - penalty
 
 
 def start_urls_for(url: str) -> list[str]:
@@ -155,6 +103,7 @@ class SiteCrawl:
     failures: list[CrawlFailure]
     timed_out: bool
     elapsed_s: float
+    skipped: list[tuple[str, str]] = field(default_factory=list)  # (url, reason)
 
     @property
     def cacheable(self) -> bool:
@@ -187,23 +136,26 @@ async def crawl_site(
 ) -> SiteCrawl:
     submitted = normalize_url(url)
     shared = is_shared_host(submitted)
+    page_limit = 1 if shared else max_pages
     config = IngestConfig(
         start_urls=start_urls_for(submitted),
         use_sitemap=not shared,
-        max_pages=1 if shared else max_pages,
+        max_pages=page_limit,
     )
+    selector = PageSelector()
     options = CrawlOptions(
         deadline_s=deadline_s,
         max_response_bytes=SITE_MAX_RESPONSE_BYTES,
         max_sitemaps=SITE_MAX_SITEMAPS,
         skip_pdfs=True,
-        priority=page_priority,
+        selector=selector,
+        max_attempts=page_limit if shared else page_limit + SITE_EXTRA_ATTEMPTS,
         links_with_sitemap=True,
         adopt_redirect=lambda target: not is_shared_host(target),
         dedupe_key=url_key,
     )
     report = CrawlReport()
-    found: list[tuple[bool, SitePage]] = []  # (is a start page, page)
+    found: list[CrawledPage] = []
     failures: list[CrawlFailure] = []
     read: set[str] = set()  # keys of every address that gave us a page
     started = time.monotonic()
@@ -211,15 +163,21 @@ async def crawl_site(
         config, client, resolver=resolver, delay=delay, report=report, options=options
     ):
         if isinstance(item, CrawledPage):
-            page = SitePage(item.url, item.title, item.language, item.text[:SITE_MAX_PAGE_CHARS])
-            found.append((item.is_start, page))
-            read.update(url_key(u) for u in (item.url, item.fetched_url, item.requested_url))
+            found.append(item)
         elif isinstance(item, CrawlFailure):
             failures.append(item)
+    skipped = report.skipped
+    if not found:
+        # Better a thin page than telling a tiny site we could not read it: whether there is
+        # enough to go on is decided later, from the text.
+        found = [page for page, reason in skipped if reason != "duplicate"][:page_limit]
+        skipped = [(page, reason) for page, reason in skipped if page not in found]
+    for page in [*found, *(page for page, _ in skipped)]:
+        read.update(url_key(u) for u in (page.url, page.fetched_url, page.requested_url))
     # A start page stays first even if it redirected to an address that ranks low
     # (a front page that lives at /henkiloasiakkaat).
-    found.sort(key=lambda f: (f[0], page_priority(f[1].url)), reverse=True)
-    pages = [page for _, page in found]
+    found.sort(key=lambda p: (p.is_start, selector.priority(p.url)), reverse=True)
+    pages = [SitePage(p.url, p.title, p.language, p.text[:SITE_MAX_PAGE_CHARS]) for p in found]
     # another form of a page we did read may have failed: that page is not missing
     failures = [f for f in failures if url_key(f.url) not in read]
     return SiteCrawl(
@@ -231,4 +189,5 @@ async def crawl_site(
         failures=failures,
         timed_out=report.timed_out,
         elapsed_s=time.monotonic() - started,
+        skipped=[(page.url, reason) for page, reason in skipped],
     )
