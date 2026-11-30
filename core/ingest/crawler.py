@@ -21,6 +21,7 @@ from lxml import html as lxml_html
 
 from core.ingest.errors import FetchError, IngestError
 from core.ingest.language import detect_language
+from core.ingest.pinned import PinnedTransport
 from core.ingest.safety import Resolver, safe_get, system_resolver
 from core.tenants.config import IngestConfig
 
@@ -68,10 +69,15 @@ class CrawlReport:
     truncated: bool = False
 
 
-def make_client() -> httpx.AsyncClient:
-    """Client for the crawler: no automatic redirects (safe_get validates each hop)."""
+def make_client(*, allowed_ports: frozenset[int] | None = None) -> httpx.AsyncClient:
+    """Client for the crawler: connects only to validated addresses (never through a proxy from
+    the environment) and follows no redirects itself (safe_get validates each hop)."""
     return httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT, follow_redirects=False, headers={"User-Agent": USER_AGENT}
+        transport=PinnedTransport(allowed_ports=allowed_ports),
+        timeout=REQUEST_TIMEOUT,
+        follow_redirects=False,
+        trust_env=False,
+        headers={"User-Agent": USER_AGENT},
     )
 
 

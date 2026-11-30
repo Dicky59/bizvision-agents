@@ -2,7 +2,11 @@ import httpx
 import pytest
 
 from core.ingest.errors import ResponseTooLarge, TooManyRedirects, UnsafeUrl
-from core.ingest.safety import is_public_ip, safe_get, validate_url
+from core.ingest.safety import (
+    is_public_ip,
+    safe_get,
+    validate_url,
+)
 
 
 def resolver_for(mapping: dict[str, list[str]]):
@@ -31,6 +35,8 @@ def resolver_for(mapping: dict[str, list[str]]):
         "::",
         "::ffff:127.0.0.1",  # IPv4-mapped loopback
         "::ffff:10.0.0.1",
+        "64:ff9b::a9fe:a9fe",  # NAT64 form of 169.254.169.254
+        "64:ff9b:1::a00:1",
         "not-an-ip",
     ],
 )
