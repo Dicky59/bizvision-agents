@@ -1,0 +1,225 @@
+"""Forms, chat and booking widgets read from raw HTML. All pages here are invented."""
+
+import pytest
+from lxml import html as lxml_html
+
+from core.ingest.features import DetectedFeature, describe, detect, merge
+
+PAGE = "https://firma.test/sivu"
+
+
+def found(body: str, url: str = PAGE, title: str = "Sivu") -> list[tuple[str, str]]:
+    """(kind, purpose or vendor) of everything detected."""
+    tree = lxml_html.fromstring(f"<html><head></head><body>{body}</body></html>")
+    return [(f.kind, f.purpose or f.vendor or "") for f in detect(tree, url, title)]
+
+
+@pytest.mark.parametrize(
+    ("vendor", "html"),
+    [
+        ("Giosg", '<script src="https://service.giosg.com/live2/1"></script>'),
+        ("Giosg", '<script>(function(){s.src="//service.giosg.com/live2/"+id})()</script>'),
+        ("Ninchat", '<script src="https://ninchat.com/js/embed2.min.js"></script>'),
+        ("Intercom", "<script>s.src='https://widget.intercom.io/widget/' + APP_ID;</script>"),
+        ("Zendesk", '<script id="ze-snippet" src="https://static.zdassets.com/ekr/snippet.js?key=1">'
+         "</script>"),
+        ("Tidio", '<script src="//code.tidio.co/abc123.js" async></script>'),
+        ("HubSpot", '<script src="//js-eu1.usemessages.com/conversations-embed.js"></script>'),
+        ("LiveChat", '<script src="https://cdn.livechatinc.com/tracking.js"></script>'),
+        ("Crisp", '<script>d.src="https://client.crisp.chat/l.js";</script>'),
+        ("Drift", '<script src="https://js.driftt.com/include/1/abc.js"></script>'),
+        ("Oiva", '<script type="module" src="https://app.oivasolutions.ai/assets/oiva-ai.js">'
+         "</script>"),
+        # held back by a consent tool until the visitor accepts
+        ("Tidio", '<script type="text/plain" data-src="https://code.tidio.co/x.js"></script>'),
+    ],
+)  # fmt: skip
+def test_chat_widgets(vendor: str, html: str) -> None:
+    assert found(html) == [("chat", vendor)]
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        # a privacy notice naming its processors
+        "<p>Käytämme Intercom- ja Giosg-chatia (widget.intercom.io, service.giosg.com).</p>",
+        '<a href="https://www.giosg.com/">Giosg</a>',
+        '<a href="https://www.tidio.com/privacy">Tidio</a>',
+        # a consent tool's list of vendors is data, not a loader
+        '<script type="application/json">{"vendor":"service.giosg.com"}</script>',
+        # HubSpot's general script loads chat only if the account has it
+        '<script src="https://js-eu1.hs-scripts.com/123.js"></script>',
+        '<script src="https://notgiosg.com.evil.test/x.js"></script>',
+        '<script src="http://[broken"></script>',
+    ],
+)
+def test_mentions_are_not_widgets(html: str) -> None:
+    assert found(html) == []
+
+
+@pytest.mark.parametrize(
+    ("vendor", "html"),
+    [
+        ("Calendly", '<script src="https://assets.calendly.com/assets/external/widget.js">'
+         "</script>"),
+        ("Calendly", '<a href="https://calendly.com/firma/30min">Varaa</a>'),
+        ("Cal.com", '<script src="https://app.cal.com/embed/embed.js"></script>'),
+        ("Cal.com", '<a href="https://cal.com/firma">Book</a>'),
+        ("Timma", '<a href="https://varaa.timma.fi/firma">Varaa aika</a>'),
+        ("Timma", '<iframe src="https://varaa.timma.fi/firma"></iframe>'),
+        ("Varaa.com", '<a href="https://varaa.com/firma">Varaa aika</a>'),
+    ],
+)  # fmt: skip
+def test_booking_widgets_and_links(vendor: str, html: str) -> None:
+    assert found(html) == [("booking", vendor)]
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["https://calendly.com/", "https://www.timma.fi", "https://cal.com/blog/best-tools"],
+)
+def test_a_vendors_own_pages_are_not_a_booking_page(address: str) -> None:
+    assert found(f'<a href="{address}">x</a>') == []
+
+
+def form(inner: str, attributes: str = "") -> str:
+    return f"<form {attributes}>{inner}</form>"
+
+
+EMAIL = '<input type="email" name="email">'
+MESSAGE = '<textarea name="viesti"></textarea>'
+
+
+@pytest.mark.parametrize(
+    ("purpose", "html"),
+    [
+        ("quote", form(EMAIL + "<button>Pyydä tarjous</button>")),
+        ("quote", form(EMAIL + MESSAGE, 'action="/laheta-tarjouspyynto"')),
+        ("quote", form(EMAIL + "<button>Request a quote</button>")),
+        ("booking", form(EMAIL + "<h3>Ajanvaraus</h3>")),
+        ("booking", form('<input type="tel" name="puhelin"><button>Varaa aika</button>')),
+        ("contact", form(EMAIL + MESSAGE + "<button>Lähetä</button>")),
+        ("contact", form('<input type="tel"><button>Jätä soittopyyntö</button>')),
+        ("contact", form('<input type="text" name="sahkoposti"><p>Ota yhteyttä</p>')),
+        ("contact", form(EMAIL + MESSAGE + "<p>Hyväksyn evästeet ja tietosuojan</p>")),
+    ],
+)
+def test_form_purposes(purpose: str, html: str) -> None:
+    assert found(html) == [("form", purpose)]
+
+
+def test_a_form_drawn_from_a_script_template_is_found() -> None:
+    """As an Elementor form plugin does: no <form> element until a script has run."""
+    template = (
+        '<script type="text/mf" class="mf-template">return html` <form className="f" '
+        'onSubmit=${ send }> <input type="email" name="mf-email" /> '
+        '<textarea name="mf-message" placeholder="${ t(`Viesti`) }"></textarea> '
+        "<button>Lähetä</button> </form>`</script>"
+    )
+    assert found(template) == [("form", "contact")]
+
+
+def test_form_markup_inside_javascript_is_not_a_form() -> None:
+    code = "var x = '<form><textarea></textarea></form>';"
+    for kind in ("", ' type="text/javascript"', ' type="application/json"'):
+        assert found(f"<script{kind}>{code}</script>") == []
+
+
+def test_the_page_says_what_a_generic_form_is_for() -> None:
+    generic = form(EMAIL + MESSAGE + "<button>Lähetä</button>")
+    assert found(generic, "https://firma.test/pyyda-tarjous") == [("form", "quote")]
+    assert found(generic, title="Ajanvaraus") == [("form", "booking")]
+    # but the form's own words win over the page's
+    assert found(form(EMAIL + "Varaa aika"), "https://firma.test/tarjous") == [("form", "booking")]
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        form('<input type="search" name="q">'),
+        form('<input type="text" name="s">', 'role="search"'),
+        form(EMAIL + '<input type="text">', 'class="searchform"'),
+        form(EMAIL + '<input type="password">'),
+        form(EMAIL + "<button>Tilaa uutiskirje</button>"),
+        form(EMAIL + "<button>Subscribe</button>"),
+        form(EMAIL + MESSAGE, 'id="commentform"'),
+        form(EMAIL, 'class="cookie-consent"'),
+        form(EMAIL + MESSAGE, 'class="job-application"'),
+        form('<input type="text" name="maara"><button>Laske tarjous</button>'),  # a calculator
+        form(EMAIL + "<button>OK</button>"),  # an address field says nothing by itself
+    ],
+)
+def test_forms_that_are_not_a_way_to_reach_the_company(html: str) -> None:
+    assert found(html) == []
+
+
+@pytest.mark.parametrize(
+    ("vendor", "html"),
+    [
+        ("HubSpot Forms", '<script src="//js-eu1.hsforms.net/forms/embed/v2.js"></script>'),
+        ("HubSpot Forms", "<script>hbspt.forms.create({portalId: '1'})</script>"),
+        ("Google Forms", '<iframe src="https://docs.google.com/forms/d/e/x/viewform"></iframe>'),
+        ("Google Forms", '<a href="https://forms.gle/abc">Lomake</a>'),
+        ("Typeform", '<script src="//embed.typeform.com/next/embed.js"></script>'),
+        ("Jotform", '<iframe src="https://form.jotform.com/123"></iframe>'),
+        ("Microsoft Forms", '<a href="https://forms.office.com/e/abc">Lomake</a>'),
+    ],
+)
+def test_embedded_form_services(vendor: str, html: str) -> None:
+    tree = lxml_html.fromstring(f"<html><body>{html}</body></html>")
+    (feature,) = detect(tree, "https://firma.test/pyyda-tarjous", "")
+    assert (feature.kind, feature.purpose, feature.vendor) == ("form", "quote", vendor)
+    (plain,) = detect(tree, PAGE, "Sivu")
+    assert plain.purpose == "unknown" and describe(plain) is None
+
+
+def test_hubspots_newer_form_embed_is_found_in_its_inline_script() -> None:
+    inline = "<script>((u='https://js-eu1.hsforms.net/forms/embed/1.js')=>{})()</script>"
+    assert found(inline, "https://firma.test/pyyda-tarjous") == [("form", "quote")]
+
+
+@pytest.mark.parametrize(
+    "attributes", ['title="Firma Chat"', 'id="oma-chat"', 'title="AI chatbot"', 'id="livechat"']
+)
+def test_a_third_party_chat_frame_of_an_unlisted_vendor(attributes: str) -> None:
+    html = f'<iframe {attributes} src="https://bot.vendor.test/w"></iframe>'
+    assert found(html) == [("chat", "unrecognised vendor")]
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<iframe title="Esittelyvideo" src="https://video.test/v"></iframe>',
+        '<iframe title="Chateau tour" src="https://video.test/v"></iframe>',
+        '<iframe title="Chat" src="/oma-sivu"></iframe>',  # the site's own page
+        '<iframe title="Chat"></iframe>',
+    ],
+)
+def test_other_frames_are_not_chat(html: str) -> None:
+    assert found(html) == []
+
+
+def test_a_listed_vendor_is_not_reported_twice() -> None:
+    html = '<iframe title="Chat" src="https://app.oivasolutions.ai/oiva-chat?t=x"></iframe>'
+    assert found(html) == [("chat", "Oiva")]
+
+
+def test_a_document_on_google_is_not_a_form() -> None:
+    assert found('<iframe src="https://docs.google.com/document/d/x"></iframe>') == []
+
+
+def test_merge_keeps_one_entry_per_thing_with_the_shortest_address() -> None:
+    repeated = [
+        DetectedFeature("form", f"https://firma.test{path}", "contact")
+        for path in ("/palvelut/pitka", "/a", "/palvelut")
+    ]
+    chat = DetectedFeature("chat", "https://firma.test/b", vendor="Giosg")
+    assert merge([*repeated, chat]) == [chat, repeated[1]]
+    assert merge(reversed([*repeated, chat])) == [chat, repeated[1]]
+
+
+def test_descriptions_carry_no_site_text() -> None:
+    assert describe(DetectedFeature("form", PAGE, "quote")) == "A web form for quote requests"
+    assert describe(DetectedFeature("chat", PAGE, vendor="Giosg")) == (
+        "A chat widget on the website (Giosg)"
+    )

@@ -38,6 +38,7 @@ async def upsert(
     *,
     normalised_domain: str,
     pages: list[dict[str, Any]],
+    features: list[dict[str, Any]],
     max_pages: int,
     now: datetime,
 ) -> uuid.UUID:
@@ -45,6 +46,7 @@ async def upsert(
     values: dict[str, Any] = {
         "normalised_domain": normalised_domain,
         "pages": pages,
+        "features": features,
         "max_pages": max_pages,
         "crawled_at": now,
     }

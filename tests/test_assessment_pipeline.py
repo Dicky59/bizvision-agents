@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from agents.assessment.pipeline import PipelineResult, run_assessment
 from core.assessments import repository as repo
 from core.db.models import Assessment, AssessmentCrawl, UsageEvent
+from core.ingest.features import DetectedFeature
 from core.ingest.site_crawl import SiteCrawl, SitePage, cache_key
 from core.llm.budget import BudgetGuard
 from core.llm.client import LLMClient
@@ -45,6 +46,7 @@ class FakeCrawl:
         *,
         site_pages: list[SitePage] | None = None,
         timed_out: bool = False,
+        features: list[DetectedFeature] | None = None,
     ) -> None:
         self.calls: list[tuple[str, int]] = []
         found = pages(base) if site_pages is None else site_pages
@@ -57,6 +59,7 @@ class FakeCrawl:
             failures=[],
             timed_out=timed_out,
             elapsed_s=1.0,
+            features=features or [],
         )
 
     async def __call__(self, url: str, max_pages: int) -> SiteCrawl:
@@ -272,6 +275,32 @@ async def test_crawl_is_cached_and_reused(
     assert again.crawl_cache_id == row.crawl_cache_id
     third, _ = await run(sessionmaker, tenant_id, base, scripts(), crawl, use_cache=False)
     assert not third.cached and len(crawl.calls) == 2
+
+
+async def test_detected_features_reach_both_steps_and_survive_the_cache(
+    sessionmaker: SM, tenant_id: uuid.UUID, base: str
+) -> None:
+    features = [
+        DetectedFeature("chat", f"{base}/", vendor="Giosg"),
+        DetectedFeature("form", f"{base}/tarjous", "quote"),
+        DetectedFeature("form", f"{base}/lomake", "unknown", "HubSpot Forms"),
+    ]
+    crawl = FakeCrawl(base, features=features)
+    for expect_cached in (False, True):
+        # the profile does not copy them: code must put them on the "already has" list itself
+        provider = ScriptedStops(
+            profile_json(base, existing_digital=[]), opportunities_json(base=base)
+        )
+        result, _ = await run(sessionmaker, tenant_id, base, provider, crawl)
+        assert result.cached is expect_cached and result.status == "ready"
+        profile_input, second_input = (c["messages"][0].content for c in provider.calls)
+        block = profile_input.split("<detected_features>")[1].split("</detected_features>")[0]
+        assert "Giosg" in block and "quote" in block and "HubSpot Forms" in block
+        already = second_input.split("<already_has>")[1].split("</already_has>")[0]
+        assert "A chat widget on the website (Giosg)" in already
+        assert "A web form for quote requests" in already
+        assert "HubSpot Forms" not in already  # purpose unknown: it rules nothing out
+    assert len(crawl.calls) == 1
 
 
 async def test_unpriced_model_is_refused(sessionmaker: SM, tenant_id: uuid.UUID, base: str) -> None:

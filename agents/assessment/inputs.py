@@ -4,16 +4,26 @@
 import html
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from agents.assessment.industries import INDUSTRIES
 from core import prompts
+from core.ingest.features import DetectedFeature, describe
 from core.ingest.site_crawl import SitePage
 from core.tenants.config import Lang, PackageConfig
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
-DELIMITER_TAGS = ("site", "page", "visitor", "profile", "already_has", "packages", "package")
+DELIMITER_TAGS = (
+    "site",
+    "page",
+    "visitor",
+    "profile",
+    "already_has",
+    "detected_features",
+    "packages",
+    "package",
+)
 MAX_SITE_CHARS = 24_000  # page text per call, for the cost target
 LANGUAGE_NAMES: dict[Lang, str] = {"fi": "Finnish", "en": "English"}
 
@@ -62,6 +72,24 @@ def site_block(pages: Sequence[SitePage], total: int = MAX_SITE_CHARS) -> str:
 
 def json_block(tag: str, value: object) -> str:
     return f"<{tag}>\n{_defuse(json.dumps(value, ensure_ascii=False, indent=1))}\n</{tag}>"
+
+
+def features_block(features: Sequence[DetectedFeature]) -> str:
+    """What code found in the raw HTML. Fixed values and crawled addresses only."""
+    return json_block(
+        "detected_features",
+        [{k: v for k, v in asdict(f).items() if v is not None} for f in features],
+    )
+
+
+def detected_capabilities(features: Sequence[DetectedFeature]) -> list[dict[str, str]]:
+    """The same as entries of the "already has" list, added by code: the second step must not
+    depend on the first model having copied them."""
+    return [
+        {"what": text, "kind": "detected on the website", "page": f.page_url}
+        for f in features
+        if (text := describe(f)) is not None
+    ]
 
 
 def visitor_block(visitor: Visitor) -> str:

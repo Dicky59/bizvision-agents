@@ -56,7 +56,13 @@ async def make(
 
 async def cache(s: AsyncSession, key: str, *, max_pages: int = 10, at: datetime = NOW) -> uuid.UUID:
     return await crawl_cache.upsert(
-        s, key, normalised_domain="x.test", pages=PAGES, max_pages=max_pages, now=at
+        s,
+        key,
+        normalised_domain="x.test",
+        pages=PAGES,
+        features=[],
+        max_pages=max_pages,
+        now=at,
     )
 
 

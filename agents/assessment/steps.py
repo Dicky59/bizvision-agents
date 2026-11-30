@@ -7,6 +7,7 @@ from agents.assessment import inputs, validate
 from agents.assessment.industries import MAX_HOURS_PER_OPPORTUNITY
 from agents.assessment.llm_call import CallContext, InvalidOutput, structured_call
 from agents.assessment.schemas import Opportunities, Profile, Report
+from core.ingest.features import DetectedFeature
 from core.ingest.site_crawl import SitePage
 from core.tenants.config import AssessmentConfig, Lang
 
@@ -18,10 +19,16 @@ OPPORTUNITIES_MAX_TOKENS = 6000
 
 
 async def profile_company(
-    ctx: CallContext, pages: Sequence[SitePage], visitor: inputs.Visitor, language: Lang
+    ctx: CallContext,
+    pages: Sequence[SitePage],
+    features: Sequence[DetectedFeature],
+    visitor: inputs.Visitor,
+    language: Lang,
 ) -> Profile:
     system = inputs.render("profile", language_name=inputs.LANGUAGE_NAMES[language])
-    user = f"{inputs.visitor_block(visitor)}\n\n{inputs.site_block(pages)}"
+    user = "\n\n".join(
+        [inputs.visitor_block(visitor), inputs.features_block(features), inputs.site_block(pages)]
+    )
     for attempt in range(1, ATTEMPTS + 1):
         try:
             profile = await structured_call(
@@ -48,6 +55,7 @@ async def write_report(
     ctx: CallContext,
     profile: Profile,
     pages: Sequence[SitePage],
+    features: Sequence[DetectedFeature],
     visitor: inputs.Visitor,
     config: AssessmentConfig,
     language: Lang,
@@ -63,7 +71,7 @@ async def write_report(
     already_has = [
         c.model_dump(include={"what", "kind", "offered_to_customers", "quote"})
         for c in profile.existing_digital
-    ]
+    ] + inputs.detected_capabilities(features)
     user = "\n\n".join(
         [
             inputs.packages_block(config.packages, language),

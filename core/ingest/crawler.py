@@ -22,6 +22,7 @@ import httpx
 from lxml import html as lxml_html
 
 from core.ingest.errors import FetchError, IngestError, UnsafeUrl
+from core.ingest.features import DetectedFeature, detect
 from core.ingest.language import detect_language
 from core.ingest.pinned import PinnedTransport
 from core.ingest.safety import MAX_RESPONSE_BYTES, Resolver, safe_get, system_resolver
@@ -88,6 +89,8 @@ class CrawlReport:
     ok_responses: int = 0
     # pages a selector turned down, with the reason ("duplicate" for a second copy of a page)
     skipped: list[tuple[CrawledPage, str]] = field(default_factory=list)
+    # forms and widgets of every page that was parsed, whether or not the page was kept
+    features: list[DetectedFeature] = field(default_factory=list)
 
 
 class Selector(Protocol):
@@ -249,6 +252,7 @@ class PageData:
     nav_labels: frozenset[str] = frozenset()
     schema_types: frozenset[str] = frozenset()
     alternates: tuple[tuple[str, str], ...] = ()  # (hreflang, address of that language version)
+    features: tuple[DetectedFeature, ...] = ()
 
 
 # links in a menu: <nav>, <header> or role=navigation, but not the footer's
@@ -321,8 +325,18 @@ def extract_page(html_text: str, page_url: str) -> PageData | None:
         title = t[0].strip() if t else ""
     cleaned = (text or "").strip()
     language = detect_language(cleaned, lang_attr) if cleaned else None
+    features = detect(tree, page_url, title)
     return PageData(
-        title, cleaned, language, canonical, links, nav_links, nav_labels, schema_types, alternates
+        title,
+        cleaned,
+        language,
+        canonical,
+        links,
+        nav_links,
+        nav_labels,
+        schema_types,
+        alternates,
+        features,
     )
 
 
@@ -540,6 +554,9 @@ async def crawl(
         except Exception as e:  # a page we cannot parse must not end the crawl
             log.info("extraction failed: %s", type(e).__name__)
             page = None
+        if page is not None:
+            # before any filtering: a quote form is often on a page that gets no slot
+            stats.features.extend(page.features)
         if page is not None and opts.selector is not None:
             opts.selector.observe(url, final_url, page, is_start=url in first_pages)
         if page is None or not page.text:

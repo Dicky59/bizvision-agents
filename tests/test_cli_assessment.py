@@ -67,6 +67,7 @@ def test_prints_pages_in_priority_order(monkeypatch: pytest.MonkeyPatch) -> None
     )
     assert "[skipped: listing] https://example.com/blogi" in r.output
     assert "title: Palvelut" in r.output and "language: fi" in r.output
+    assert "Detected in the HTML (finding nothing proves nothing):\n  (nothing)" in r.output
     assert "Outcome: ok   pages: 3" in r.output and "Cacheable: yes" in r.output
 
 

@@ -105,7 +105,7 @@ Prompts in `agents/assessment/prompts/` (rule 4). Crawled content is untrusted d
 ## 6. Data model (new migration)
 
 - `assessments`: tenant_id, status, language, url, normalised_domain, industry, company_size, pain_point, crawl_cache_id (nullable, SET NULL: the cache expires first), result (JSONB), preview (JSONB), token_hash (`view`), email_token_hash (nullable), attempts, heartbeat_at, created_at, completed_at, error_code, cost_eur (sum, kept after usage rows or content are gone), unlocked_at, report_emailed_at, email_link_opened_at, reminder_consent_at, reminder_sent_at, unsubscribed_at, expires_at.
-- `assessment_crawls` (cache): cache_key (unique), normalised_domain, pages (JSONB: url, title, language, text), max_pages, crawled_at. Tenant-independent, an explicit exception to rule 2. **Public pages can still hold personal data** (contact pages, sole traders), so the 7-day purge must really run.
+- `assessment_crawls` (cache): cache_key (unique), normalised_domain, pages (JSONB: url, title, language, text), features (JSONB, migration 0007: forms with their purpose, chat and booking widgets, read from the raw HTML of every fetched page; fixed values and page URLs only. Passed to both LLM steps. Detection is incomplete, so absence proves nothing), max_pages, crawled_at. Tenant-independent, an explicit exception to rule 2. **Public pages can still hold personal data** (contact pages, sole traders), so the 7-day purge must really run.
 - `leads`: reuse, with `source` (`chat` | `assessment`, default `chat`) and nullable `assessment_id` (SET NULL). This is the only link between the two tables. `consent_at` keeps its ADR-006 meaning: when the request was confirmed.
 - `usage_events`: nullable `assessment_id` (SET NULL), the source of `cost_eur`.
 

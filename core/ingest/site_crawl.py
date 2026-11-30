@@ -23,6 +23,7 @@ from core.ingest.crawler import (
     normalize_url,
     url_key,
 )
+from core.ingest.features import DetectedFeature, merge
 from core.ingest.language import is_confident
 from core.ingest.safety import Resolver, system_resolver
 from core.ingest.selection import PageSelector
@@ -109,6 +110,7 @@ class SiteCrawl:
     timed_out: bool
     elapsed_s: float
     skipped: list[tuple[str, str]] = field(default_factory=list)  # (url, reason)
+    features: list[DetectedFeature] = field(default_factory=list)  # from every fetched page
 
     @property
     def cacheable(self) -> bool:
@@ -220,6 +222,7 @@ async def crawl_site(
         failures=failures,
         timed_out=report.timed_out,
         elapsed_s=time.monotonic() - started,
+        features=merge(report.features),
         # for a duplicate, the address that was fetched says more than the page it turned into
         skipped=[
             (page.requested_url if reason == "duplicate" else page.url, reason)

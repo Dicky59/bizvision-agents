@@ -482,6 +482,31 @@ async def test_a_directory_that_only_redirects_to_a_read_page_is_given_up() -> N
     assert len([p for p in asked if p in cards]) <= 4  # at most the batch that revealed it
 
 
+# ---------------------------------------------------------------- detected features
+
+
+async def test_features_come_from_every_fetched_page_also_dropped_ones() -> None:
+    """The quote form sits on a page too thin to get a slot, or with no text at all."""
+    quote_form = "<form><input type='email'><button>Pyydä tarjous</button></form>"
+    chat = '<script src="https://service.giosg.com/live2/1"></script>'
+    routes: dict = {
+        "/": html_page("Etusivu", links=("/tarjouspyynto", "/tyhja"), extra=chat),
+        "/tarjouspyynto": short_page("Tarjouspyynto", "Jata pyynto.").replace(
+            "</main>", f"{quote_form}</main>"
+        ),
+        "/tyhja": "<html><body><script src='//code.tidio.co/x.js'></script></body></html>",
+    }
+    result = await run_site(Site(routes).handler)
+    assert paths(result) == ["/"]
+    assert [
+        (f.kind, f.purpose or f.vendor, httpx.URL(f.page_url).path) for f in result.features
+    ] == [
+        ("chat", "Giosg", "/"),
+        ("chat", "Tidio", "/tyhja"),
+        ("form", "quote", "/tarjouspyynto"),
+    ]
+
+
 # ---------------------------------------------------------------- one language
 
 

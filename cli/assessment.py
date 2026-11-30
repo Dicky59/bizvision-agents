@@ -49,6 +49,12 @@ def _report(result: SiteCrawl) -> None:
         typer.echo(f"  title: {_printable(page.title) or '(none)'}")
         typer.echo(f"  language: {page.language or '?'}   chars: {len(page.text)}")
         typer.echo(f"  {_printable(preview(page.text))}")
+    typer.echo("\nDetected in the HTML (finding nothing proves nothing):")
+    for f in result.features:
+        what = " ".join(filter(None, [f.kind, f.purpose, f.vendor and f"({f.vendor})"]))
+        typer.echo(f"  {what}  <{_printable(f.page_url)}>")
+    if not result.features:
+        typer.echo("  (nothing)")
     for url, reason in result.skipped:
         typer.echo(f"\n[skipped: {reason}] {_printable(url)}")
     for failure in result.failures:

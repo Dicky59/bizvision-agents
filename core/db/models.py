@@ -162,6 +162,9 @@ class AssessmentCrawl(IdTimestampMixin, Base):
     cache_key: Mapped[str] = mapped_column(Text, nullable=False)
     normalised_domain: Mapped[str] = mapped_column(String(255), nullable=False)
     pages: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
+    features: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
     max_pages: Mapped[int] = mapped_column(Integer, nullable=False)
     crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

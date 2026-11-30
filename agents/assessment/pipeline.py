@@ -19,6 +19,7 @@ from agents.assessment.llm_call import CallContext, InvalidOutput, ModelRefused
 from agents.assessment.schemas import NotEnoughInformation, Preview, Profile, Report
 from core.assessments import crawl_cache
 from core.assessments import repository as repo
+from core.ingest.features import DetectedFeature
 from core.ingest.site_crawl import SiteCrawl, SitePage, cache_key
 from core.llm.client import LLMClient
 from core.llm.errors import BudgetExceeded
@@ -64,8 +65,9 @@ class _Run:
 
     async def pages(
         self, url: str, max_pages: int, crawl: Crawl, *, use_cache: bool
-    ) -> tuple[list[SitePage], bool]:
-        """The site's pages, from the cache or a new crawl. Empty: the site says nothing."""
+    ) -> tuple[list[SitePage], list[DetectedFeature], bool]:
+        """The site's pages and features, from the cache or a new crawl, and whether it was
+        the cache. No pages: the site says nothing."""
         key = cache_key(url)
         if use_cache:
             async with self.sm() as s, s.begin():
@@ -73,10 +75,11 @@ class _Run:
                 hit = await crawl_cache.get_fresh(s, key, max_pages=max_pages, now=now)
                 if hit is not None:
                     await repo.link_crawl(s, self.tenant_id, self.assessment_id, hit.id)
-                    return [SitePage(**page) for page in hit.pages][:max_pages], True
+                    pages = [SitePage(**page) for page in hit.pages][:max_pages]
+                    return pages, [DetectedFeature(**f) for f in hit.features], True
         site = await crawl(url, max_pages)
         if site.outcome == "no_content":
-            return [], False
+            return [], [], False
         if site.outcome != "ok":
             raise _Failed(site.outcome)  # we could not read it: not the same as an empty site
         if site.cacheable:
@@ -87,11 +90,12 @@ class _Run:
                     key,
                     normalised_domain=site.domain,
                     pages=[asdict(page) for page in site.pages],
+                    features=[asdict(f) for f in site.features],
                     max_pages=max_pages,  # the limit asked for, or later reads would miss
                     now=now,
                 )
                 await repo.link_crawl(s, self.tenant_id, self.assessment_id, crawl_id)
-        return site.pages, False
+        return site.pages, site.features, False
 
 
 async def run_assessment(
@@ -131,17 +135,22 @@ async def run_assessment(
     profile: Profile | None = None
     report: Report | None = None
     pages: list[SitePage] = []
+    features: list[DetectedFeature] = []
     cached = False
     error_code: str | None = None
     try:
         await run.status("crawling")
-        pages, cached = await run.pages(row.url, settings.max_pages, crawl, use_cache=use_cache)
+        pages, features, cached = await run.pages(
+            row.url, settings.max_pages, crawl, use_cache=use_cache
+        )
         if pages:
             await run.status("analysing")
-            profile = await steps.profile_company(ctx, pages, visitor, language)
+            profile = await steps.profile_company(ctx, pages, features, visitor, language)
             if profile.sufficient:
                 await run.status("writing")
-                report = await steps.write_report(ctx, profile, pages, visitor, settings, language)
+                report = await steps.write_report(
+                    ctx, profile, pages, features, visitor, settings, language
+                )
     except _Failed as e:
         error_code = e.error_code
     except BudgetExceeded:

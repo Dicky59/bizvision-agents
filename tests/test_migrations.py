@@ -130,3 +130,26 @@ async def test_0006_marks_existing_leads_as_chat_and_downgrades(
         run_alembic(test_database_url, "upgrade", "head")
         async with test_engine.begin() as conn:
             await conn.execute(text("DELETE FROM tenants WHERE slug = 't-mig0006'"))
+
+
+async def test_0007_empties_the_crawl_cache(
+    test_engine: AsyncEngine, test_database_url: str
+) -> None:
+    """Old entries know nothing of forms: reading them would say the site has none."""
+    run_alembic(test_database_url, "upgrade", "head")
+    run_alembic(test_database_url, "downgrade", "0006")
+    try:
+        async with test_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO assessment_crawls (id, cache_key, normalised_domain, pages, "
+                    "max_pages, crawled_at) VALUES (gen_random_uuid(), 'mig0007.test/', "
+                    "'mig0007.test', '[]', 10, now())"
+                )
+            )
+        run_alembic(test_database_url, "upgrade", "head")
+        async with test_engine.connect() as conn:
+            left = await conn.execute(text("SELECT count(*) FROM assessment_crawls"))
+            assert left.scalar() == 0
+    finally:
+        run_alembic(test_database_url, "upgrade", "head")
