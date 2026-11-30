@@ -42,6 +42,12 @@ def _confident(winner_hits: int, loser_hits: int, words: int) -> bool:
     return words >= 20 and winner_hits >= 5 and winner_hits >= 3 * loser_hits
 
 
+def is_confident(text: str, language: str | None) -> bool:
+    """Whether the text alone clearly shows this language."""
+    winner, hits, other, words = _score(text)
+    return winner is not None and winner == language and _confident(hits, other, words)
+
+
 def detect_language(text: str, hint: str | None = None) -> str | None:
     """Return 'fi' / 'en'.
 

@@ -6,7 +6,8 @@ have passed `parse_visitor_url`, and the client should be
 """
 
 import time
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
@@ -22,6 +23,7 @@ from core.ingest.crawler import (
     normalize_url,
     url_key,
 )
+from core.ingest.language import is_confident
 from core.ingest.safety import Resolver, system_resolver
 from core.ingest.selection import PageSelector
 from core.tenants.config import IngestConfig
@@ -32,6 +34,7 @@ SITE_DEADLINE_S = 25.0
 SITE_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 SITE_MAX_SITEMAPS = 5
 SITE_MAX_PAGE_CHARS = 8000
+_MIN_CONFIDENT_PAGES = 3  # before they may correct the others' language
 
 Outcome = Literal["ok", "unreachable", "blocked", "robots_disallowed", "no_content"]
 
@@ -125,6 +128,21 @@ def _outcome(pages: list[SitePage], failures: list[CrawlFailure], report: CrawlR
     return "unreachable"
 
 
+def _settle_languages(pages: list[SitePage]) -> list[SitePage]:
+    """A short page's language is a guess (often a wrong `lang` attribute taken on trust): it
+    gets the language of the site's clear pages, if there are enough of them."""
+    clear = [is_confident(p.text, p.language) for p in pages]
+    votes = Counter(p.language for p, sure in zip(pages, clear, strict=True) if sure)
+    if votes.total() < _MIN_CONFIDENT_PAGES:
+        return pages
+    language, count = votes.most_common(1)[0]
+    if count * 2 <= votes.total():
+        return pages
+    return [
+        p if sure else replace(p, language=language) for p, sure in zip(pages, clear, strict=True)
+    ]
+
+
 async def crawl_site(
     url: str,
     client: httpx.AsyncClient,
@@ -142,7 +160,7 @@ async def crawl_site(
         use_sitemap=not shared,
         max_pages=page_limit,
     )
-    selector = PageSelector()
+    selector = PageSelector(submitted)
     options = CrawlOptions(
         deadline_s=deadline_s,
         max_response_bytes=SITE_MAX_RESPONSE_BYTES,
@@ -178,6 +196,7 @@ async def crawl_site(
     # (a front page that lives at /henkiloasiakkaat).
     found.sort(key=lambda p: (p.is_start, selector.priority(p.url)), reverse=True)
     pages = [SitePage(p.url, p.title, p.language, p.text[:SITE_MAX_PAGE_CHARS]) for p in found]
+    pages = _settle_languages(pages)
     # another form of a page we did read may have failed: that page is not missing
     failures = [f for f in failures if url_key(f.url) not in read]
     return SiteCrawl(

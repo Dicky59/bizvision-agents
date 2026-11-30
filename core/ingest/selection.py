@@ -54,6 +54,7 @@ _UNWANTED_PREFIXES = (
 )
 _UNWANTED_WORDS = frozenset({"ura", "jobs", "tag", "tags", "page", "cart", "kassa", "feed"})
 
+_LANGUAGE_SEGMENT = re.compile(r"(fi|en|sv)(?:-[a-z]{2})?")
 _TITLE_SEPARATOR = re.compile(r"\s+[|–—-]\s+")  # "Page title | Site name"
 _MARKUP = re.compile(r"[*_`|]+")
 _LINE_PREFIX = re.compile(r"^[\s#>\-+]+")
@@ -61,6 +62,13 @@ _LINE_PREFIX = re.compile(r"^[\s#>\-+]+")
 
 def _segments(url: str) -> list[str]:
     return [s for s in unquote(urlsplit(url).path).lower().split("/") if s]
+
+
+def language_prefix(url: str) -> str | None:
+    """'/en/services' and '/en-gb' -> 'en'."""
+    segments = _segments(url)
+    match = _LANGUAGE_SEGMENT.fullmatch(segments[0]) if segments else None
+    return match.group(1) if match else None
 
 
 def _tokens(segment: str) -> list[str]:
@@ -125,21 +133,53 @@ def _is_thin(page: CrawledPage) -> bool:
 
 
 class PageSelector:
-    """The assessment's choices for one crawl (stateful: one instance per crawl)."""
+    """The assessment's choices for one crawl (stateful: one instance per crawl).
 
-    def __init__(self) -> None:
+    `submitted` is the address the visitor typed: its page decides the crawl's language.
+    """
+
+    def __init__(self, submitted: str) -> None:
+        self._submitted = url_key(submitted)
+        # (language, unprefixed addresses are another language), per start page
+        self._submitted_scope: tuple[str | None, bool] | None = None
+        self._other_scope: tuple[str | None, bool] | None = None
+        self._scope: tuple[str | None, bool] = (None, False)  # in force after the start pages
         self._nav: set[str] = set()  # keys of the links in the start pages' navigation
         self._articles = 0
 
-    def observe(self, url: str, page: PageData, *, is_start: bool) -> None:
+    def observe(self, url: str, final_url: str, page: PageData, *, is_start: bool) -> None:
         """Every parsed page, before its links are queued."""
         if not is_start:
             return  # other pages' <nav> can be "previous / next article"
+        prefix = language_prefix(final_url)
+        # does the page say that some other language lives at addresses without a prefix?
+        unprefixed_is_other = prefix is not None and any(
+            tag != "x-default" and tag.split("-")[0] != prefix and language_prefix(href) is None
+            for tag, href in page.alternates
+        )
+        scope = (prefix or page.language, unprefixed_is_other)
+        if url_key(url) == self._submitted:
+            self._submitted_scope = scope
+        else:
+            self._other_scope = scope
         for link in page.nav_links:
             try:
                 self._nav.add(url_key(link))
             except ValueError:
                 continue
+
+    def end_start_phase(self, queued: list[str]) -> None:
+        self._scope = self._submitted_scope or self._other_scope or (None, False)
+        if queued and not any(self.in_scope(u) for u in queued):
+            self._scope = (None, False)  # a wrong guess must not empty the site
+
+    def in_scope(self, url: str) -> bool:
+        """Whether the address belongs to the language being read."""
+        language, unprefixed_is_other = self._scope
+        if language is None:
+            return True
+        prefix = language_prefix(url)
+        return not unprefixed_is_other if prefix is None else prefix == language
 
     def priority(self, url: str) -> float:
         return page_priority(url, in_nav=url_key(url) in self._nav)

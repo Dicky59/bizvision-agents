@@ -402,6 +402,95 @@ async def test_failed_pages_do_not_use_up_slots_but_attempts_are_bounded() -> No
     assert paths(result) == ["/", "/a", "/b"]
 
 
+# ---------------------------------------------------------------- one language
+
+
+def alternates(**versions: str) -> str:
+    return "".join(
+        f'<link rel="alternate" hreflang="{tag}" href="{BASE}{path}">'
+        for tag, path in versions.items()
+    )
+
+
+EN_TEXT = "<p>" + "We help our customers with the services that you can see on this page. " * 12
+
+
+def english_page(title: str, *, head: str = "", links: tuple[str, ...] = ()) -> str:
+    menu = "".join(f'<a href="{h}">link</a>' for h in links)
+    return (
+        f"<html lang='en'><head><title>{title}</title>{head}</head><body><nav>{menu}</nav>"
+        f"<main><h1>{title}</h1>{EN_TEXT}</p></main></body></html>"
+    )
+
+
+async def test_only_the_start_pages_language_is_crawled() -> None:
+    site = Site(
+        {
+            "/": html_page("Etusivu", links=("/palvelut", "/en", "/en/services", "/fi/lisaa")),
+            "/palvelut": html_page("Palvelut"),
+            "/fi/lisaa": html_page("Lisaa"),
+            "/en": english_page("Home"),
+            "/en/services": english_page("Services"),
+            "/sitemap.xml": sitemap(f"{BASE}/en-gb/about", f"{BASE}/sv/tjanster"),
+        }
+    )
+    result = await run_site(site.handler)
+    assert sorted(paths(result)) == ["/", "/fi/lisaa", "/palvelut"]
+    assert not any(p.startswith(("/en", "/sv")) for p in site.requests)
+
+
+async def test_submitted_english_page_skips_the_unprefixed_finnish_tree() -> None:
+    site = Site(
+        {
+            "/": html_page("Etusivu", links=("/palvelut",)),
+            "/palvelut": html_page("Palvelut"),
+            "/en": english_page(
+                "Home", head=alternates(fi="/", en="/en"), links=("/en/services", "/palvelut")
+            ),
+            "/en/services": english_page("Services"),
+        }
+    )
+    result = await run_site(site.handler, f"{BASE}/en")
+    # the homepage is always read, but its links are in the other language
+    assert sorted(paths(result)) == ["/", "/en", "/en/services"]
+
+
+async def test_front_page_redirecting_to_a_language_prefix_stays_in_it() -> None:
+    routes: dict = {
+        "/": httpx.Response(302, headers={"location": "/fi"}),
+        "/fi": html_page("Etusivu", links=("/fi/palvelut", "/en/services")),
+        "/fi/palvelut": html_page("Palvelut"),
+        "/en/services": english_page("Services"),
+    }
+    result = await run_site(Site(routes).handler)
+    assert sorted(paths(result)) == ["/fi", "/fi/palvelut"]
+
+
+async def test_language_filter_never_empties_a_site() -> None:
+    """A Finnish front page whose every link is under /en/."""
+    routes: dict = {
+        "/": html_page("Etusivu", links=("/en/a", "/en/b")),
+        "/en/a": english_page("A"),
+        "/en/b": english_page("B"),
+    }
+    result = await run_site(Site(routes).handler)
+    assert sorted(paths(result)) == ["/", "/en/a", "/en/b"]
+
+
+async def test_short_page_takes_the_sites_language() -> None:
+    contact = short_page("Yhteystiedot", "Puhelin Sahkoposti Kayntiosoite. " * 12).replace(
+        "lang='fi'", "lang='en'"
+    )
+    routes: dict = {
+        "/": html_page("Etusivu", links=("/a", "/b", "/yhteystiedot")),
+        "/a": html_page("A"),
+        "/b": html_page("B"),
+        "/yhteystiedot": contact,
+    }
+    result = await run_site(Site(routes).handler)
+    assert [p.language for p in result.pages] == ["fi"] * 4
+
+
 # ---------------------------------------------------------------- deadline
 
 

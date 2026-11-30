@@ -93,7 +93,10 @@ class CrawlReport:
 class Selector(Protocol):
     """Chooses pages in a crawl with few slots (see `core.ingest.selection`)."""
 
-    def observe(self, url: str, page: "PageData", *, is_start: bool) -> None: ...
+    def observe(self, url: str, final_url: str, page: "PageData", *, is_start: bool) -> None: ...
+    # after the start pages, with the addresses waiting: from then on `in_scope` is applied
+    def end_start_phase(self, queued: list[str]) -> None: ...
+    def in_scope(self, url: str) -> bool: ...
     def priority(self, url: str) -> float: ...  # higher is fetched earlier
     def reject(self, page: CrawledPage) -> str | None: ...
 
@@ -232,6 +235,7 @@ class PageData:
     nav_links: tuple[str, ...] = ()
     nav_labels: frozenset[str] = frozenset()
     schema_types: frozenset[str] = frozenset()
+    alternates: tuple[tuple[str, str], ...] = ()  # (hreflang, address of that language version)
 
 
 # links in a menu: <nav>, <header> or role=navigation, but not the footer's
@@ -277,6 +281,11 @@ def extract_page(html_text: str, page_url: str) -> PageData | None:
     except (ValueError, lxml_html.etree.ParserError):
         return None
     lang_attr = (tree.get("lang") or tree.get("xml:lang") or "").strip() or None
+    alternates = tuple(
+        (link.get("hreflang").strip().lower(), url)
+        for link in tree.xpath("//link[@href][@hreflang]")
+        if (url := _join(page_url, link.get("href"))) is not None
+    )
     canonical = None
     for link in tree.xpath("//link[@href]"):
         if "canonical" in (link.get("rel") or "").lower().split():
@@ -299,7 +308,9 @@ def extract_page(html_text: str, page_url: str) -> PageData | None:
         title = t[0].strip() if t else ""
     cleaned = (text or "").strip()
     language = detect_language(cleaned, lang_attr) if cleaned else None
-    return PageData(title, cleaned, language, canonical, links, nav_links, nav_labels, schema_types)
+    return PageData(
+        title, cleaned, language, canonical, links, nav_links, nav_labels, schema_types, alternates
+    )
 
 
 # ---------------------------------------------------------------- crawler
@@ -435,6 +446,8 @@ async def crawl(
             n = normalize_url(url)
         except ValueError:  # e.g. a link with an impossible port
             return
+        if opts.selector is not None and not opts.selector.in_scope(n):
+            return
         k = key(n)
         if k not in queued:
             if wanted(n):
@@ -513,7 +526,7 @@ async def crawl(
             log.info("extraction failed: %s", type(e).__name__)
             page = None
         if page is not None and opts.selector is not None:
-            opts.selector.observe(url, page, is_start=url in first_pages)
+            opts.selector.observe(url, final_url, page, is_start=url in first_pages)
         if page is None or not page.text:
             # a page without text can still carry the site's navigation
             if page is not None and opts.links_with_sitemap:
@@ -603,6 +616,9 @@ async def crawl(
                 yield item
         if start_phase:
             start_phase = False
+            if opts.selector is not None:
+                opts.selector.end_start_phase(queue)
+                queue[:] = [u for u in queue if opts.selector.in_scope(u)]
             if config.use_sitemap:
                 await add_sitemap_urls()
         if delay > 0 and queue:
