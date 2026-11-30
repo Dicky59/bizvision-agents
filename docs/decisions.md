@@ -332,3 +332,32 @@ The assessment crawls whatever address an anonymous visitor types. ADR-004 left 
 - Erasure finds assessments through leads. If a tenant set `lead_retention_days` below the report retention, a report could outlive its lead and then only expire on its own. The defaults (365 and 90 days) avoid this.
 - An httpx or httpcore upgrade could break pinning; the guard test fails loudly, and the manual check is a real HTTPS fetch.
 - Residual: a JavaScript-only site reads as `no_content`; a bot challenge page served with status 200 reads as content, and the pipeline's sufficiency check (A2) has to catch it.
+
+---
+
+## ADR-012 — Phase 2 A2: page selection, structured output, budgets and what a company already has
+
+**Date:** 2026-11-30
+**Status:** Accepted. Refines the crawl and cache rules of ADR-011.
+
+### Context
+Dry runs on real company sites showed the A1 crawler spending its few slots badly: one page fetched under two addresses, long articles instead of service pages (industry words are not in any keyword list), translations, form pages that extracted as a menu, image links, directories whose addresses all redirect to one page, and long privacy notices. A slow site never got cached. For the report, the worst failure is proposing something the company already has.
+
+### Decision
+- **Limits.** `max_pages` counts kept pages; five extra fetches refill lost slots. The 25 s deadline stays the hard bound. All of this is opt-in through `CrawlOptions`; tenant ingestion is unchanged.
+- **Identity.** `url_key` (scheme, `www.`, trailing slash, percent-encoding, tracking and HubSpot parameters) is used for comparison only. Requests keep the linked address, preferring https.
+- **Selection** (`core/ingest/selection.py`). A link in the start pages' navigation outranks keywords. Articles are recognised from the address, a question title or JSON-LD (not `og:type`, which SEO plugins set on ordinary pages); one is kept, cut to 2,000 characters. Legal notices and blog index pages are dropped. Thin and menu pages are dropped, except contact pages, because how customers reach a company is input to the report. After two addresses of one directory redirect to pages already read, the rest is skipped.
+- **One language**, taken from the submitted page; `hreflang` tells when unprefixed addresses are another language. `?lang=` is not handled. Pages without a clear language take the site's majority.
+- **Partial cache.** A deadline-cut crawl with at least 5 pages is cached. A cache hit does not say it was partial.
+- **Structured output** is `output_config.format`, because not every candidate model accepts a forced tool call. Usage is recorded before the reply is parsed; `stop_reason` is checked first; invalid or cut-off replies get one retry. Live-tested on Haiku 5.5 and Sonnet 5.5 with thinking off.
+- **Two budgets.** The assessment's cap counts `assessment_*` operations (`ScopedBudget`); the tenant's overall budget applies too. Manual and eval runs count against both. The 60 s cache allows a small overshoot.
+- **No migration:** `usage_events.assessment_id` existed since A1.
+- **Already has.** The profile lists existing digital capabilities with verbatim quotes; unquotable entries are dropped (compared on letters and digits only, since a lost entry could be proposed back). The second step gets the list as things not to propose. Whether it worked is judged by an LLM in the evals, reasoning before verdict: asked verdict-first, the judge listed violations its own reason denied.
+- **Shared prompt helpers** moved to `core/prompts.py`, because agents do not import each other.
+
+### Consequences
+- Page selection is heuristic and was fitted to a handful of sites; the A3 set may show new patterns. A very short page that matters but is not a contact page is lost.
+- The extracted text loses forms and chat widgets, so the report cannot know a site has them. It may propose a chat assistant or a form to a company that has one.
+- Measured on 2026-11-30: about EUR 0.003–0.005 per assessment on Haiku. One Sonnet run cost EUR 0.116, **above the EUR 0.10 target** (Finnish takes more tokens than estimated). If A3 picks Sonnet, lower the 24,000-character cap or revisit the target.
+- The existing-capability judge is not stable on borderline extensions: over five live runs, one synthetic case passed three times.
+

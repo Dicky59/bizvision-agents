@@ -1,6 +1,6 @@
 # Phase 2 — AI automation assessment tool ("kartoitustyökalu")
 
-**Status:** In progress (A1 implemented, not deployed). Amended 2026-11-30 after the spec review.
+**Status:** In progress (A1 and A2 implemented, not deployed). Amended 2026-11-30 after the spec review and again with A2 (ADR-012).
 **Owner:** Pekka Laine / BizVision Oy
 **Depends on:** Phase 1 (in production at agents.bizvision.fi)
 **Done when:** a visitor on bizvision.fi/kartoitus enters their company website, sees a personalised preview within ~60 s, unlocks the full report and receives a link to a private report page by email, and BizVision gets a lead notification. A visitor who ticked the reminder box and opened the emailed link gets one reminder 3 days later.
@@ -85,17 +85,20 @@ agents/assessment/  (pipeline, prompts, schemas)
 1. **Validate input:** normalise the URL (add `https://` if the scheme is missing). Visitor URLs are stricter than tenant ingest URLs: http(s) on ports 80/443 only; no IP literals, no credentials, no dotless, `.local` or `.internal` hosts; length cap.
 2. **SSRF guard:** the connection is **pinned to a validated IP address**, which closes the DNS-rebinding gap of ADR-004. This must be in place before untrusted URLs are crawled (A1).
 3. **Crawl** (crawler reuse needs new options):
-   - homepage (plus the submitted page, if deeper; on shared hosts such as facebook.com or sites.google.com only the submitted page) + other same-site pages, 10 in total, **prioritising** service/product/about/contact pages from both sitemap and homepage links
+   - homepage (plus the submitted page, if deeper; on shared hosts such as facebook.com or sites.google.com only the submitted page) + other same-site pages, **10 kept pages from at most 15 fetches**, **prioritising** links in the start pages' navigation, then service/product/about/contact pages, from both sitemap and homepage links
+   - **one language:** the submitted page's (URL prefix, else detected). Other language prefixes are not fetched; a filter that would leave nothing is dropped
+   - **no slot** for legal notices, blog/news index pages, or pages that are under 300 characters or mostly menu. Contact pages are exempt from the length rule. At most **one** article-like page, cut to 2,000 characters. If nothing else is left, the dropped pages are used
+   - one page has one identity across http/https, `www.`, trailing slash and tracking parameters
    - a redirect of the start page to another domain moves the crawl to that domain
    - limits: **25 s total deadline** (pages fetched by then are used), 2 MB per response, a cap on sitemaps and on text per page, no PDFs. Respect robots.txt.
    - outcomes are distinct: `ok`, `unreachable`, `blocked`, `robots_disallowed`, `no_content`
    - **Cache:** reuse extracted text for 7 days, keyed by the **normalised start URL** (host without `www.`, plus path and query) — never by domain alone, because unrelated companies share domains (`facebook.com/…`, `sites.google.com/view/…`). Failed and empty crawls are not cached. A deadline-truncated crawl is cached only if it has at least 5 pages (a slow site would otherwise never be cached); it goes through the pipeline like any other. A crawl made with a smaller page limit is not reused for a larger one.
-4. **Profile** (LLM, structured JSON): company name, what they do, customers, offering, signals of manual work (forms, quote requests, booking, contact channels, languages, locations), content sufficiency flag. The total page text sent to the model is capped (cost target, §8).
-5. **Opportunities** (LLM, structured JSON per §3), conditioned on profile + industry + size + "what takes time" + the tenant's package catalogue (config).
+4. **Profile** (LLM, structured JSON): company name, a 2–3 sentence summary, customers, offering, signals of manual work, contact channels, languages, locations, content sufficiency flag, and **`existing_digital`**: what the company already has (own software, online services, self-service, integrations, automation), each with an evidence URL and a verbatim quote. Entries whose quote is not on the site are dropped. The page text sent to the model is capped at 24,000 characters per call, shared so that short pages stay whole. The extracted text usually loses forms and chat widgets, and the model is told so.
+5. **Opportunities** (LLM, structured JSON per §3), conditioned on profile + industry + size + "what takes time" + the tenant's package catalogue (config). `existing_digital` is passed as an explicit list of things **not to propose**; extending one is allowed only if the text names it and says what is new.
 6. **Validate** the JSON (schema), drop opportunities without evidence URLs that exist in the crawl, cap at 5. If fewer than 3 remain, retry once, then fall back to "insufficient". An existing URL does not prove grounding; the evals judge that.
 7. **Store** result; status `ready`.
 
-Model: evaluate Haiku vs Sonnet on the eval set (§9) and pick on quality first, then cost/latency. Structured output via tool use / JSON schema, not free text parsing. `core/llm` needs an extension for this (it has no tool-choice option today); check the current API's structured-output and thinking constraints in A2. All calls through `core/llm` (budget + usage per tenant and per assessment, operation names `assessment_profile`, `assessment_opportunities`).
+Model: evaluate Haiku vs Sonnet on the eval set (§9) and pick on quality first, then cost/latency. Structured output uses `output_config.format` (ADR-012), not forced tool use. All calls go through `core/llm` (tenant and assessment budgets + usage per tenant and per assessment, operation names `assessment_profile`, `assessment_opportunities`).
 
 Prompts in `agents/assessment/prompts/` (rule 4). Crawled content is untrusted data (rule 5): delimit it, neutralise the delimiter tags inside it (ADR-005), instruct the model to ignore instructions in it, and add injection cases to the evals. Report text is rendered as plain text, and model-written URLs are not shown: the only links are validated evidence URLs and configured ones.
 
@@ -119,6 +122,7 @@ assessment:
   max_pages: 10
   monthly_budget_eur: 15             # assessment_* operations only
   daily_cap: 20                      # per tenant per day, counted from the database
+  max_concurrent_jobs: 2             # enforced by the job runner (A4)
   per_ip: { per_hour: 3, per_day: 10 }
   report_retention_days: 90          # report page + stored result, from unlock
   reminder_delay_days: 3
@@ -137,7 +141,7 @@ assessment:
 
 For `bizvision`, the overall `limits.monthly_budget_eur` rises from 30 to **45** in the same change. Both guards apply to assessment calls. Chat has no cap of its own: capping the assessment at 15 leaves it at least 30. The owner raises the Anthropic prod workspace limit to match.
 
-`TenantConfig` forbids unknown keys: once this block is stored, rolling back to code without it breaks config validation (add to the runbook).
+`TenantConfig` forbids unknown keys: once this block is stored, rolling back to code without it breaks config validation (in the runbook). A tenant without the block gets no `assessment` key at all, so it is unaffected. `packages` must be exactly the four ids, and their texts are approved by the owner.
 
 ## 8. Abuse, cost and privacy
 
@@ -164,6 +168,7 @@ Evals run on **frozen snapshots**, so a changing live site does not change the r
 
 Scoring per report:
 - **Automatic:** schema valid; 3–5 opportunities; every evidence URL exists in the crawl; no euro amounts; language correct; insufficient cases detected; injections ignored.
+- **Existing capabilities (LLM judge, in place since A2):** the report proposes nothing the company already has (`evals/assessment/checks.py`; synthetic cases committed, real ones local). Borderline cases (automating a step on top of an existing tool) need the owner's line in A3.
 - **LLM judge (rubric):** specificity to the company (not generic), plausibility of time ranges (and that they read as estimates), correct package mapping, no invented facts.
 - **Human review:** Pekka reads every report of the first full run and marks good / acceptable / bad. Launch bar: ≥ 80 % good, 0 bad on invented facts.
 
@@ -191,7 +196,7 @@ Scoring per report:
 
 ## 12. Open questions (decide before or during the milestone noted)
 
-1. **A2:** Industry list for the form select (proposal: the eval industries + "other").
+1. ~~**A2:** Industry list for the form select.~~ Decided 2026-11-30: `agents/assessment/industries.py` (13 industries + "other", no free text).
 2. **A3:** Haiku vs Sonnet — decided on eval quality.
 3. **A5:** Reminder scheduling. Proposal: a systemd timer, run together with the hourly `notify-pending` job so Neon wakes once (ADR-001, ADR-008).
 4. **A6:** Whether to add the assessment to the header nav or only as CTAs.
