@@ -75,6 +75,17 @@ async def test_resolve_public_tenant(session: AsyncSession, slug: str) -> None:
     assert await service.resolve_public_tenant(session, slug, "https://t.fi") is None
 
 
+async def test_absent_assessment_block_is_not_stored(session: AsyncSession, slug: str) -> None:
+    """Code from before the block rejects the key even as null: a rollback must not break."""
+    tenant, _ = await upsert_tenant(session, make_cfg(slug))
+    try:
+        assert "assessment" not in tenant.config
+        assert TenantConfig.model_validate(tenant.config).assessment is None
+    finally:
+        await session.execute(delete(Tenant).where(Tenant.slug == slug))
+        await session.commit()
+
+
 def test_cli_create_and_show(cli_env: None) -> None:
     runner = CliRunner()
     r = runner.invoke(

@@ -46,11 +46,70 @@ handoff:
   lead_retention_days: 365
 
 limits:
-  monthly_budget_eur: 30
+  monthly_budget_eur: 45 # chat and assessment together
   messages_per_conversation: 40
   max_message_chars: 1500
 
 retention_days: 90
+
+assessment:
+  enabled: true
+  model: claude-haiku-5-5 # provisional until the A3 evals decide
+  max_pages: 10
+  monthly_budget_eur: 15 # assessment_* operations only; limits.monthly_budget_eur also applies
+  daily_cap: 20
+  max_concurrent_jobs: 2
+  per_ip: { per_hour: 3, per_day: 10 }
+  report_retention_days: 90
+  reminder_delay_days: 3
+  audit_url:
+    fi: https://www.bizvision.fi/ai-audit
+    en: https://www.bizvision.fi/en/ai-audit
+  # The catalogue the model maps opportunities to. Owner-approved texts: no prices, no promises.
+  packages:
+    - id: assistant
+      name: { fi: AI-asiakaspalvelija, en: AI customer-service assistant }
+      summary:
+        fi: >-
+          Verkkosivulle upotettava chat-avustaja, joka vastaa suomeksi ja englanniksi vain
+          yrityksen omasta sisällöstä ja näyttää lähteet. Kun vastausta ei löydy, se kertoo sen
+          ja tarjoaa yhteydenottoa. Kerää yhteydenotto- ja tarjouspyynnöt lomakkeella ja
+          lähettää ne yritykselle. Ei keksi hintoja, saatavuutta eikä lupauksia.
+        en: >-
+          A website chat assistant that answers in Finnish and English only from the company's
+          own content and shows its sources. When there is no answer, it says so and offers
+          contact. Collects contact and quote requests with a form and sends them to the
+          company. It never invents prices, availability or promises.
+    - id: email_agent
+      name: { fi: Sähköpostiagentti, en: Email agent }
+      summary:
+        fi: >-
+          Luokittelee saapuvan sähköpostin (Microsoft 365 tai Gmail), ohjaa viestit oikealle
+          henkilölle ja laatii vastausluonnokset. Ihminen tarkistaa ja hyväksyy jokaisen
+          vastauksen ennen lähettämistä.
+        en: >-
+          Classifies incoming email (Microsoft 365 or Gmail), routes messages to the right
+          person and drafts replies. A person reviews and approves every reply before it is
+          sent.
+    - id: reporting
+      name: { fi: Raportointiautomaatio, en: Reporting automation }
+      summary:
+        fi: >-
+          Kokoaa tiedot yrityksen tietolähteistä ja kirjoittaa niistä tekoälyn avulla
+          säännöllisen raportin, mikä vähentää käsin tehtävää taulukkotyötä.
+        en: >-
+          Pulls data from the company's data sources and uses AI to write a regular report,
+          reducing manual spreadsheet work.
+    - id: custom
+      name: { fi: Räätälöity ratkaisu, en: Custom solution }
+      summary:
+        fi: >-
+          Yrityksen omaan prosessiin rakennettu automaatio tai ohjelmisto, esimerkiksi
+          dokumenttien käsittely, tekoälyagentit, verkkosovellukset, taustajärjestelmät tai
+          mobiilisovellukset.
+        en: >-
+          Automation or software built for the company's own process, for example document
+          processing, AI agents, web applications, backends or mobile apps.
 
 branding:
   display_name: BizVision

@@ -255,3 +255,9 @@ scripts/deploy.sh <previous-sha>      # the deploy output prints it
 If the bad release included a migration: `alembic downgrade -1` on the server first (via
 `docker compose -f docker-compose.prod.yml run --rm api alembic downgrade -1`, using the *new*
 image), then deploy the old SHA. Site side: Vercel → Instant Rollback.
+
+**Tenant config from phase 2 (`assessment:`).** Code from before the block existed rejects it, so
+every request for a tenant that has it stored fails after a rollback past that commit. Before such
+a rollback, store the config without the block (a copy of the tenant YAML with `assessment:`
+removed, then `bvx tenants create <slug> --config <copy>`). Tenants that never had the block are
+not affected.

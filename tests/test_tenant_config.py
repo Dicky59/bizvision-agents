@@ -60,3 +60,50 @@ def test_origin_matrix() -> None:
     assert not origin_allowed(cfg, "https://evil.fi")
     assert not origin_allowed(cfg, "http://acme.fi")
     assert not origin_allowed(cfg, None)
+
+
+def test_bizvision_assessment_block_and_budgets() -> None:
+    cfg = load_yaml(ROOT / "tenants" / "bizvision.yaml")
+    a = cfg.assessment
+    assert a is not None
+    assert (cfg.limits.monthly_budget_eur, a.monthly_budget_eur) == (45, 15)
+    assert (a.daily_cap, a.max_concurrent_jobs, a.max_pages) == (20, 2, 10)
+    assert [p.id for p in a.packages] == ["assistant", "email_agent", "reporting", "custom"]
+    texts = " ".join(t for p in a.packages for t in [*p.name.values(), *p.summary.values()])
+    assert "€" not in texts and "EUR" not in texts
+
+
+def assessment_block(**patch: object) -> dict:
+    packages = [
+        {"id": i, "name": {"fi": i, "en": i}, "summary": {"fi": "s", "en": "s"}}
+        for i in ("assistant", "email_agent", "reporting", "custom")
+    ]
+    return {"audit_url": {"fi": "https://a/fi", "en": "https://a/en"}, "packages": packages} | patch
+
+
+def test_assessment_is_optional() -> None:
+    assert TenantConfig.model_validate(MIN).assessment is None
+    cfg = TenantConfig.model_validate({**MIN, "assessment": assessment_block()})
+    assert cfg.assessment is not None and cfg.assessment.monthly_budget_eur == 15
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"audit_url": {"fi": "https://a/fi"}},
+        {"packages": []},
+        {"packages": assessment_block()["packages"][:3]},
+        {"packages": [*assessment_block()["packages"], assessment_block()["packages"][0]]},
+        {
+            "packages": [
+                {"id": "assistant", "name": {"fi": "x", "en": " "}, "summary": {}},
+                *assessment_block()["packages"][1:],
+            ]
+        },
+        {"max_pages": 11},
+        {"price": 1},
+    ],
+)
+def test_invalid_assessment_blocks_rejected(patch: dict) -> None:
+    with pytest.raises(ValidationError):
+        TenantConfig.model_validate({**MIN, "assessment": assessment_block(**patch)})

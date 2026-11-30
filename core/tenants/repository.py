@@ -15,7 +15,10 @@ async def upsert_tenant(session: AsyncSession, config: TenantConfig) -> tuple[Te
         tenant = Tenant(slug=config.slug, public_key=f"pk_{secrets.token_urlsafe(24)}")
         session.add(tenant)
     tenant.name = config.name
-    tenant.config = config.model_dump(mode="json")
+    # An absent assessment block stays absent: code from before it existed rejects the key,
+    # even as null, so a tenant without the tool survives a rollback.
+    absent = {"assessment"} if config.assessment is None else None
+    tenant.config = config.model_dump(mode="json", exclude=absent)
     await session.commit()
     await session.refresh(tenant)
     return tenant, created

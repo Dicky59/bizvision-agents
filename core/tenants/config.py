@@ -1,4 +1,4 @@
-from typing import Literal, Self
+from typing import Literal, Self, get_args
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
@@ -69,6 +69,58 @@ class BrandingConfig(_Strict):
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
 
 
+PackageId = Literal["assistant", "email_agent", "reporting", "custom"]
+
+
+def _both_languages(value: dict[Lang, str]) -> dict[Lang, str]:
+    if any(not value.get(lang, "").strip() for lang in ("fi", "en")):
+        raise ValueError("needs a text in both fi and en")
+    return value
+
+
+class PackageConfig(_Strict):
+    """A BizVision package that the assessment can map an opportunity to."""
+
+    id: PackageId
+    name: dict[Lang, str]
+    summary: dict[Lang, str]
+
+    _languages = field_validator("name", "summary")(_both_languages)
+
+
+class PerIpLimits(_Strict):
+    per_hour: int = Field(default=3, ge=1)
+    per_day: int = Field(default=10, ge=1)
+
+
+class AssessmentConfig(_Strict):
+    """The assessment tool (phase 2). The daily cap, the per-IP limits and the number of
+    concurrent jobs are enforced by the API and job runner (milestone A4)."""
+
+    enabled: bool = True
+    model: str = "claude-haiku-5-5"
+    max_pages: int = Field(default=10, ge=1, le=10)
+    # assessment_* operations only; limits.monthly_budget_eur applies on top
+    monthly_budget_eur: float = Field(default=15, ge=0)
+    daily_cap: int = Field(default=20, ge=0)
+    max_concurrent_jobs: int = Field(default=2, ge=1, le=10)
+    per_ip: PerIpLimits = PerIpLimits()
+    report_retention_days: int = Field(default=90, ge=1, le=3650)
+    reminder_delay_days: int = Field(default=3, ge=1, le=30)
+    audit_url: dict[Lang, str]
+    packages: list[PackageConfig]
+
+    _languages = field_validator("audit_url")(_both_languages)
+
+    @field_validator("packages")
+    @classmethod
+    def _each_package_once(cls, v: list[PackageConfig]) -> list[PackageConfig]:
+        expected = sorted(get_args(PackageId))
+        if sorted(p.id for p in v) != expected:
+            raise ValueError(f"packages must be exactly: {', '.join(expected)}")
+        return v
+
+
 class TenantConfig(_Strict):
     slug: str = Field(pattern=SLUG_PATTERN)
     name: str = Field(min_length=1, max_length=200)
@@ -81,6 +133,7 @@ class TenantConfig(_Strict):
     limits: LimitsConfig = LimitsConfig()
     retention_days: int = Field(default=90, ge=1, le=3650)
     branding: BrandingConfig = BrandingConfig()
+    assessment: AssessmentConfig | None = None
 
     @field_validator("allowed_origins")
     @classmethod
