@@ -16,6 +16,8 @@ class LLMProvider(Protocol):
         max_tokens: int,
         temperature: float | None,
         tools: list[dict[str, Any]] | None = None,
+        # JSON schema the reply text must follow (structured output)
+        output_schema: dict[str, Any] | None = None,
     ) -> LLMResult: ...
 
     def stream(

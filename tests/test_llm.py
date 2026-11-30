@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core.db.models import Tenant, UsageEvent
 from core.llm.anthropic_provider import AnthropicProvider
-from core.llm.budget import BudgetGuard
+from core.llm.budget import BudgetGuard, ScopedBudget
 from core.llm.client import LLMClient
 from core.llm.errors import BudgetExceeded
 from core.llm.pricing import cost_eur
@@ -205,6 +205,38 @@ async def test_request_body_unknown_model_has_no_thinking_override() -> None:
     assert "thinking" not in rec.requests[0]
 
 
+async def test_output_schema_is_sent_as_structured_output() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"n": {"type": "integer", "minimum": 1}},
+        "required": ["n"],
+    }
+    before = json.dumps(schema)
+    rec = Recorder([ok_json('{"n": 1}'), ok_json()])
+    for model in (HAIKU, "claude-sonnet-5-5"):
+        await rec.provider().complete(
+            messages=MSG,
+            system=SYS,
+            model=model,
+            max_tokens=10,
+            temperature=None,
+            output_schema=schema,
+        )
+    for body in rec.requests:
+        sent = body["output_config"]["format"]
+        assert sent["type"] == "json_schema"
+        assert sent["schema"]["additionalProperties"] is False
+        assert "minimum" not in sent["schema"]["properties"]["n"]  # the API cannot enforce it
+        assert "tool_choice" not in body and "tools" not in body
+    assert json.dumps(schema) == before  # the caller's schema is left alone
+
+
+async def test_without_output_schema_there_is_no_output_config() -> None:
+    rec = Recorder([ok_json()])
+    await rec.complete()
+    assert "output_config" not in rec.requests[0]
+
+
 # ---------- complete + usage ----------
 
 
@@ -305,11 +337,13 @@ async def test_stream_establishment_is_retried() -> None:
 # ---------- budget ----------
 
 
-async def add_usage(sm: SM, tid: uuid.UUID, eur: float, created: datetime | None = None) -> None:
+async def add_usage(
+    sm: SM, tid: uuid.UUID, eur: float, created: datetime | None = None, operation: str = "chat"
+) -> None:
     async with sm() as s:
         ev = UsageEvent(
             tenant_id=tid,
-            operation="chat",
+            operation=operation,
             provider="anthropic",
             model="m",
             input_tokens=1,
@@ -385,3 +419,39 @@ async def test_budget_sums_tiny_costs_with_new_precision(
     with pytest.raises(BudgetExceeded):
         await BudgetGuard(sessionmaker).check(tenant_id, 0.2501)
     await BudgetGuard(sessionmaker).check(tenant_id, 0.2503)
+
+
+async def test_scoped_budget_counts_only_its_operations(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    await add_usage(sessionmaker, tenant_id, 20.0)  # chat
+    await add_usage(sessionmaker, tenant_id, 1.0, operation="assessment_profile")
+    # "_" in the prefix must not match any character
+    await add_usage(sessionmaker, tenant_id, 8.0, operation="assessmentXother")
+    guard = BudgetGuard(sessionmaker)
+    assert await guard.month_spend(tenant_id, "assessment_") == pytest.approx(1.0)
+    assert await guard.month_spend(tenant_id) == pytest.approx(29.0)  # cached separately
+
+
+@pytest.mark.parametrize(
+    ("overall", "scoped", "allowed"),
+    [(45.0, 15.0, True), (45.0, 1.0, False), (20.0, 15.0, False)],
+)
+async def test_both_budgets_guard_a_scoped_call(
+    sessionmaker: SM, tenant_id: uuid.UUID, overall: float, scoped: float, allowed: bool
+) -> None:
+    await add_usage(sessionmaker, tenant_id, 25.0)
+    await add_usage(sessionmaker, tenant_id, 1.0, operation="assessment_profile")
+    rec = Recorder([ok_json()])
+    client = make_client(rec.provider(), sessionmaker)
+    kwargs = call_kwargs(tenant_id) | {
+        "monthly_budget_eur": overall,
+        "operation": "assessment_profile",
+        "scoped_budget": ScopedBudget("assessment_", scoped),
+    }
+    if allowed:
+        await client.complete(**kwargs)
+    else:
+        with pytest.raises(BudgetExceeded):
+            await client.complete(**kwargs)
+    assert len(rec.requests) == int(allowed)

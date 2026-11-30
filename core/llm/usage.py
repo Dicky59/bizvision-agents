@@ -17,6 +17,7 @@ async def record_usage(
     usage: Usage,
     cost_eur: Decimal,
     conversation_id: uuid.UUID | None = None,
+    assessment_id: uuid.UUID | None = None,
     estimated: bool = False,
 ) -> None:
     """Write a usage_events row in its own short session, so a failing request cannot lose it."""
@@ -25,6 +26,7 @@ async def record_usage(
             UsageEvent(
                 tenant_id=tenant_id,
                 conversation_id=conversation_id,
+                assessment_id=assessment_id,
                 operation=operation,
                 provider=provider,
                 model=model,

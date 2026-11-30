@@ -10,7 +10,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from core.llm.budget import BudgetGuard
+from core.llm.budget import BudgetGuard, ScopedBudget
 from core.llm.pricing import cost_eur
 from core.llm.provider import LLMProvider
 from core.llm.types import LLMResult, Message, TextDelta, Usage, UsageUpdate
@@ -38,6 +38,7 @@ class LLMClient:
         usage: Usage,
         conversation_id: uuid.UUID | None,
         estimated: bool = False,
+        assessment_id: uuid.UUID | None = None,
     ) -> None:
         await record_usage(
             self._sessionmaker,
@@ -49,6 +50,7 @@ class LLMClient:
             cost_eur=cost_eur(model, usage, self._eur_per_usd),
             conversation_id=conversation_id,
             estimated=estimated,
+            assessment_id=assessment_id,
         )
 
     async def complete(
@@ -64,9 +66,17 @@ class LLMClient:
         temperature: float | None = None,
         tools: list[dict[str, Any]] | None = None,
         conversation_id: uuid.UUID | None = None,
+        assessment_id: uuid.UUID | None = None,
+        scoped_budget: ScopedBudget | None = None,
+        output_schema: dict[str, Any] | None = None,
     ) -> LLMResult:
+        """`assessment_id` must be a committed row: usage is written in its own session."""
         if monthly_budget_eur is not None:
             await self._budget.check(tenant_id, monthly_budget_eur)
+        if scoped_budget is not None:
+            await self._budget.check(
+                tenant_id, scoped_budget.monthly_eur, scoped_budget.operation_prefix
+            )
         result = await self._provider.complete(
             messages=messages,
             system=system,
@@ -74,8 +84,16 @@ class LLMClient:
             max_tokens=max_tokens,
             temperature=temperature,
             tools=tools,
+            output_schema=output_schema,
         )
-        await self._record(tenant_id, operation, model, result.usage, conversation_id)
+        await self._record(
+            tenant_id,
+            operation,
+            model,
+            result.usage,
+            conversation_id,
+            assessment_id=assessment_id,
+        )
         return result
 
     async def stream(

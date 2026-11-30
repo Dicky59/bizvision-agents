@@ -1,3 +1,4 @@
+import copy
 import logging
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
@@ -67,8 +68,15 @@ class AnthropicProvider:
         max_tokens: int,
         temperature: float | None,
         tools: list[dict[str, Any]] | None = None,
+        output_schema: dict[str, Any] | None = None,
     ) -> LLMResult:
         params = self._request(messages, system, model, max_tokens, temperature, tools)
+        if output_schema is not None:
+            # Structured output rather than a forced tool call, which not every model accepts.
+            # transform_schema drops what the API cannot enforce (lengths, ranges): callers
+            # still validate the reply, and must check stop_reason first.
+            schema = anthropic.transform_schema(copy.deepcopy(output_schema))
+            params["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
         resp = await retry_async(
             lambda: self._client.messages.create(**params),
             connection_errors=CONNECTION_ERRORS,

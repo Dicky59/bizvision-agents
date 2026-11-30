@@ -4,6 +4,7 @@ They write usage_events into the throwaway tenant from the `tenant_id` fixture, 
 bv_test database - never the dev database.
 """
 
+import json
 import uuid
 
 import pytest
@@ -108,3 +109,38 @@ async def test_live_resend_new_lead_email() -> None:
     sender = ResendSender(settings.resend_api_key, settings.email_from)
     res = await send_new_lead(sender, lead, attempts=1)
     assert res.ok and res.provider_id
+
+
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
+async def test_live_structured_output(sessionmaker: SM, tenant_id: uuid.UUID, model: str) -> None:
+    """Structured output together with each model's "thinking off" setting."""
+    settings = get_settings()
+    if not settings.anthropic_api_key:
+        pytest.skip("ANTHROPIC_API_KEY not set")
+    client = LLMClient(
+        AnthropicProvider(settings.anthropic_api_key),
+        sessionmaker,
+        BudgetGuard(sessionmaker),
+        settings.eur_per_usd,
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "city": {"type": "string"},
+            "hours": {"type": "integer", "minimum": 1},
+            "kind": {"type": "string", "enum": ["a", "b"]},
+        },
+        "required": ["city", "hours", "kind"],
+    }
+    res = await client.complete(
+        tenant_id=tenant_id,
+        monthly_budget_eur=30,
+        operation="assessment_profile",
+        messages=[Message("user", "Pekka works 5 hours a day in Tampere. Kind is a.")],
+        system="Extract the fields.",
+        model=model,
+        max_tokens=200,
+        output_schema=schema,
+    )
+    assert res.stop_reason == "end_turn"
+    assert json.loads(res.text) == {"city": "Tampere", "hours": 5, "kind": "a"}
