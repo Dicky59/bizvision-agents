@@ -194,7 +194,7 @@ Spec §7 describes classify → rewrite_query → retrieve → answer, with sepa
 The assistant had to be exposed over HTTP for the widget, with lead capture and notification email, while the main domain's mail stays on Fastmail and the API sits on a single instance behind a reverse proxy.
 
 ### Decisions
-- **Resend over plain httpx, no SDK** (`core/notify/sender.py`): the same pattern as the other providers, testable with `MockTransport`, no new dependency. `NullSender` when `RESEND_API_KEY` is empty, so tests and local runs need no key. Mail is sent from the `notify.bizvision.fi` subdomain (`EMAIL_FROM`, verified in Resend, DMARC `p=none`); **Reply-To is the tenant's `handoff.email`**, so replies reach a real inbox. The visitor never receives mail: sending to unverified addresses would make the lead form an abuse vector.
+- **Resend over plain httpx, no SDK** (`core/notify/sender.py`): the same pattern as the other providers, testable with `MockTransport`, no new dependency. `NullSender` when `RESEND_API_KEY` is empty, so tests and local runs need no key. Mail is sent from the `notify.bizvision.fi` subdomain (`EMAIL_FROM`, verified in Resend, DMARC `p=none`); **Reply-To is the tenant's `handoff.email`**, so replies reach a real inbox. The visitor never receives mail: sending to unverified addresses would make the lead form an abuse vector. *(Superseded for the assessment only by ADR-009; chat leads are unchanged.)*
 - **Notification after the response, with retries**: FastAPI `BackgroundTasks`, 3 attempts with 1 s / 4 s backoff. A lead is stored before any send; `notified_at` stays NULL on failure and `bv leads notify-pending <tenant>` re-sends. No scheduler in phase 1. Only ids, status codes and the Resend message id are logged.
 - **Origin is not authentication.** The Origin check (per tenant, `allowed_origins`) keeps other websites from embedding the widget in a browser and is mirrored in a per-tenant CORS middleware, but `curl` can send any Origin. The real abuse controls are the rate limits and the monthly budget cap. Unknown tenant, paused tenant and bad origin all return the identical `403 {"error":{"code":"forbidden"}}` so tenants cannot be enumerated.
 - **In-memory sliding-window rate limiter** behind a `RateLimiter` protocol (chat 20/min and 200/day per IP, per-tenant daily cap from config, leads 5/hour per IP, 10 failed admin auths/min per IP). Per process, so valid for one instance only; Redis can replace it without touching the routes. Client IP: `TRUSTED_PROXY_COUNT` (0 locally, 1 behind Caddy) takes the n-th entry from the right of `X-Forwarded-For`; entries further left are client-controlled.
@@ -265,3 +265,41 @@ M1–M6 are done and the platform runs only locally. M7 puts the API at `https:/
 - There is no per-request log at the edge, so abuse and incidents must be investigated from app logs (paths and status codes, no addresses). The log filter covers the fields and error strings we have seen, not free-text log messages: re-check after a Caddy major upgrade (`caddy:2` is not pinned further).
 - Hetzner Online GmbH becomes a processor and must be in the privacy notice before go-live.
 
+
+---
+
+## ADR-009 — Phase 2: mail to unverified addresses, and the assessment checkboxes (2026-11-30)
+
+**Status:** Accepted. Supersedes, **for the assessment only**, the ADR-006 rule that the visitor never receives mail.
+
+### Context
+The assessment emails the visitor a report link, and optionally one reminder. The address is typed into a public form and not verified. The visitor also chooses the website the report is built from, so any site- or model-derived text in the mail would let a stranger send chosen text to a chosen victim from `notify.bizvision.fi`.
+
+### Decision
+- **The mail is fixed template text plus the link.** No site-derived or model-derived text (no summary, no company name) and not the typed name.
+- **Limits per recipient, counted from the database:** 1 per 24 h and 3 per 30 days. Per-IP limits also apply to unlock.
+- **The reminder is sent only if the link in the report email has been opened**, and only with its own consent. The emailed link uses a token the browser never receives, so opening it shows access to the mailbox.
+- **Checkboxes.** Required, with a privacy-notice link: "Lähetä raportti sähköpostiini. BizVision voi olla minuun yhteydessä raportin tiimoilta." / "Send the report to my email. BizVision may contact me about the report." Basis Art. 6(1)(b) and (f). Optional and unchecked: the single reminder, Art. 6(1)(a).
+- Chat leads are unchanged: their visitors still receive no mail.
+
+### Consequences
+- People who never open the report email get no reminder, although they are the ones a "did you read it?" message targets. Accepted.
+- A mail scanner that runs the page's JavaScript could count as an open. A scanner that only fetches the URL cannot, because the token is in the fragment.
+- A stranger can still cause a small number of generic mails to a victim; the limits bound it.
+- The full report is shown in the browser even if the address is fake.
+
+---
+
+## ADR-010 — Phase 2: no LangGraph for the assessment pipeline (2026-11-30)
+
+**Status:** Accepted
+
+### Context
+CLAUDE.md names LangGraph for agent orchestration. The assessment is a fixed sequence: crawl, profile, opportunities, validate, store. It has no routing, no conversation state and no token streaming; progress is a status column that the client polls.
+
+### Decision
+The assessment is plain async functions in `agents/assessment/`. LangGraph stays in the assistant.
+
+### Consequences
+- Less machinery, and restart recovery works from the database row alone.
+- Revisit if the pipeline gains branching or tool loops.

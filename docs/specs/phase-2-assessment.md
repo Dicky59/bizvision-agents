@@ -1,0 +1,197 @@
+# Phase 2 — AI automation assessment tool ("kartoitustyökalu")
+
+**Status:** In progress (milestone A1). Amended 2026-11-30 after the spec review.
+**Owner:** Pekka Laine / BizVision Oy
+**Depends on:** Phase 1 (in production at agents.bizvision.fi)
+**Done when:** a visitor on bizvision.fi/kartoitus enters their company website, sees a personalised preview within ~60 s, unlocks the full report and receives a link to a private report page by email, and BizVision gets a lead notification. A visitor who ticked the reminder box and opened the emailed link gets one reminder 3 days later.
+
+---
+
+## 1. Purpose
+
+The assessment is BizVision's **lead magnet**: an automated, always-on first step before the free 20–30 min AI audit (bizvision.fi/ai-audit). It turns an anonymous visitor into a qualified lead without cold calling, and demonstrates BizVision's AI capability by being a working AI product itself.
+
+Success criteria (business):
+- The report feels written **for this company**, not generic. A generic report is worse than none.
+- It never invents facts about the company.
+- It points to a concrete next step: book the free audit.
+
+## 2. User flow
+
+1. **Form** (bizvision.fi/kartoitus, /en/assessment): website URL (required), industry (select + "other"), company size (select: 1–4, 5–19, 20–49, 50–249, 250+), "What takes the most time?" (optional, free text ≤ 500 chars). Language follows the page.
+2. **Processing** (~20–60 s): progress states shown to the visitor — "Reading your website" → "Analysing" → "Writing your report". The job continues if the page is left. The page keeps the token in `sessionStorage`, so a reload or a return **in the same tab** resumes it. Closing the tab before unlocking loses access, and the copy must not promise otherwise.
+3. **Preview** (no email needed): company summary + the first (strongest) opportunity in full + the titles of the remaining opportunities.
+4. **Unlock the full report**: name, email and two checkboxes. The full report is then shown in the browser. The address is not verified first (accepted: a fake address still unlocks the browser view).
+   - Required: **"Lähetä raportti sähköpostiini. BizVision voi olla minuun yhteydessä raportin tiimoilta."** / **"Send the report to my email. BizVision may contact me about the report."**, with a link to the privacy notice. Basis: Art. 6(1)(b) and (f).
+   - Optional, unchecked: **"Saa lähettää yhden muistutusviestin"** (consent for the single reminder, Art. 6(1)(a)).
+5. **Email** to the visitor: **fixed template text + the link to the private report page. Nothing derived from the site or the model** (no summary, no company name) **and not the typed name.** Limits per recipient, counted from the DB: 1 per 24 h and 3 per 30 days. **Lead notification** to the tenant handoff address (Reply-To = the visitor's validated email, as for chat leads, ADR-006 update), including the report link and the form inputs.
+6. **Reminder**: one email 3 days later — "Did you have time to read the report? Book the free audit." Sent only if the optional box was ticked **and the link in the report email has been opened** (the sign that the address belongs to the person). With an unsubscribe link. Never more than one. Same rule as §2.5: fixed text only.
+
+## 3. Report content
+
+Title: "Tekoälyautomaation mahdollisuudet — {Company}" / "AI automation opportunities — {Company}".
+
+1. **Your company in brief** — 2–3 sentences on what the agent understood from the site (so the reader sees it was written for them).
+2. **3–5 opportunities**, each with:
+   - process name (e.g. "Answering quote requests")
+   - why it likely takes time in this industry and company size
+   - how AI could handle it in practice (concrete, no hype)
+   - estimated time saving as an **hours range per week** (e.g. "3–6 h/week"), labelled as an estimate; no euro amounts
+   - matching BizVision package: AI customer-service assistant, email agent, reporting automation, or custom
+   - evidence: which page(s) of their site the reasoning draws on (URLs)
+3. **Where to start** — one recommendation: best ratio of benefit to ease.
+4. **Next step** — book the free audit (link to the audit page / Cal.com).
+5. **Honest note** — the assessment is based only on the public website; the audit reviews the real processes.
+
+Rules:
+- Use only facts from the crawled pages and the form inputs. Industry-typical assumptions are allowed but must be phrased as such ("tyypillisesti", "usein").
+- If the site has too little content (parked domain, one-pager without business info, non-business site), return a short, polite "not enough information" result that still offers the audit. No invented report.
+- A site we **could not read** (unreachable, bot blocked, disallowed by robots.txt) is not "not enough information": it gets its own error code and message, so we never tell a real company its site is empty. A JavaScript-only site yields no text; its message says we could not read the content.
+- Language: Finnish or English per page language; company names and quoted terms as on the site.
+- No prices (package prices are not public).
+
+## 4. Architecture
+
+Backend in `bizvision-agents`, frontend pages in the `bizvision` site repo.
+
+```
+bizvision.fi/kartoitus (Next.js, client form; the browser calls the API directly)
+   │ POST /v1/assessment/{tenant}              → 202 {assessment_id, token}
+   │ GET  /v1/assessment/{tenant}/{id}         → status, progress, preview | report
+   │ POST /v1/assessment/{tenant}/{id}/unlock  (name, email, checkboxes)
+   │      the token travels in a request header, never in an API URL
+   ▼
+agents.bizvision.fi  (api/routers/assessment.py)
+   ▼
+agents/assessment/  (pipeline, prompts, schemas)
+   ├─ core/ingest (crawler, SSRF guard)       ← reuse, extended in A1
+   ├─ core/assessments (rows, crawl cache)    ← new
+   ├─ core/llm (budget, usage)                ← reuse/extend
+   ├─ core/notify (emails)                    ← reuse/extend
+   └─ core/leads (lead record)                ← reuse/extend
+```
+
+- **Job model:** assessments run as background jobs, not inside the HTTP request. Rows carry a status (`pending → crawling → analysing → writing → ready | insufficient | failed`). The runner must survive an API restart: on startup, pending/in-progress jobs with a stale heartbeat are retried once or marked failed. **At most 2 jobs run at once.** Single instance is fine (ADR-008); keep it behind a small interface so a separate worker can replace it later.
+- **Orchestration:** a plain linear pipeline, **no LangGraph** (ADR-010).
+- **Polling, not SSE,** for progress.
+- **Tokens** are derived, `HMAC-SHA256(ASSESSMENT_TOKEN_SECRET, assessment_id | purpose)`, so a retry or the reminder can rebuild a link; the database stores only hashes, so a database leak alone exposes no links. Purposes: `view` (returned to the browser, also used in the lead notification), `email` (only ever in the visitor's emails) and `unsubscribe`.
+- **No tokens in logs.** uvicorn's access log records query strings (ADR-008), so the API takes the token in a header. This needs the header in the CORS allow list and `assessment` in the CORS path pattern.
+- **Report page:** `bizvision.fi/kartoitus/r#<token>` (and `/en/assessment/r#<token>`). The token is in the URL **fragment**, so it reaches no server, host or analytics log; the page sends `Referrer-Policy: no-referrer`, and analytics must not capture the fragment. The page fetches the report from the API **in the browser** (server-side rendering would fail the Origin check and put every visitor behind one rate-limit address). The API gets a **token-only lookup route** (token in the header, no id in the URL; defined in A4). `noindex`, not in the sitemap. Report pages expire after the report retention period.
+- **Gating:** before unlock, the API returns the preview only, never the full result (tested in A4).
+- **Opened email link:** a report request made with the `email` token records `email_link_opened_at`. The `view` token never does.
+
+## 5. Pipeline (agents/assessment)
+
+1. **Validate input:** normalise the URL (add `https://` if the scheme is missing). Visitor URLs are stricter than tenant ingest URLs: http(s) on ports 80/443 only; no IP literals, no credentials, no dotless, `.local` or `.internal` hosts; length cap.
+2. **SSRF guard:** the connection is **pinned to a validated IP address**, which closes the DNS-rebinding gap of ADR-004. This must be in place before untrusted URLs are crawled (A1).
+3. **Crawl** (crawler reuse needs new options):
+   - homepage (plus the submitted page, if deeper) + other same-site pages, 10 in total, **prioritising** service/product/about/contact pages from both sitemap and homepage links
+   - a redirect of the start page to another domain moves the crawl to that domain
+   - limits: **25 s total deadline** (pages fetched by then are used), 2 MB per response, a cap on sitemaps and on text per page, no PDFs. Respect robots.txt.
+   - outcomes are distinct: `ok`, `unreachable`, `blocked`, `robots_disallowed`, `no_content`
+   - **Cache:** reuse extracted text for 7 days, keyed by the **normalised start URL** (host without `www.`, plus path) — never by domain alone, because unrelated companies share domains (`facebook.com/…`, `sites.google.com/view/…`). Failed, empty and deadline-truncated crawls are not cached. A crawl made with a smaller page limit is not reused for a larger one.
+4. **Profile** (LLM, structured JSON): company name, what they do, customers, offering, signals of manual work (forms, quote requests, booking, contact channels, languages, locations), content sufficiency flag. The total page text sent to the model is capped (cost target, §8).
+5. **Opportunities** (LLM, structured JSON per §3), conditioned on profile + industry + size + "what takes time" + the tenant's package catalogue (config).
+6. **Validate** the JSON (schema), drop opportunities without evidence URLs that exist in the crawl, cap at 5. If fewer than 3 remain, retry once, then fall back to "insufficient". An existing URL does not prove grounding; the evals judge that.
+7. **Store** result; status `ready`.
+
+Model: evaluate Haiku vs Sonnet on the eval set (§9) and pick on quality first, then cost/latency. Structured output via tool use / JSON schema, not free text parsing. `core/llm` needs an extension for this (it has no tool-choice option today); check the current API's structured-output and thinking constraints in A2. All calls through `core/llm` (budget + usage per tenant and per assessment, operation names `assessment_profile`, `assessment_opportunities`).
+
+Prompts in `agents/assessment/prompts/` (rule 4). Crawled content is untrusted data (rule 5): delimit it, neutralise the delimiter tags inside it (ADR-005), instruct the model to ignore instructions in it, and add injection cases to the evals. Report text is rendered as plain text, and model-written URLs are not shown: the only links are validated evidence URLs and configured ones.
+
+## 6. Data model (new migration)
+
+- `assessments`: tenant_id, status, language, url, normalised_domain, industry, company_size, pain_point, crawl_cache_id (nullable, SET NULL: the cache expires first), result (JSONB), preview (JSONB), token_hash (`view`), email_token_hash (nullable), attempts, heartbeat_at, created_at, completed_at, error_code, cost_eur (sum, kept after usage rows or content are gone), unlocked_at, report_emailed_at, email_link_opened_at, reminder_consent_at, reminder_sent_at, unsubscribed_at, expires_at.
+- `assessment_crawls` (cache): cache_key (unique), normalised_domain, pages (JSONB: url, title, language, text), max_pages, crawled_at. Tenant-independent, an explicit exception to rule 2. **Public pages can still hold personal data** (contact pages, sole traders), so the 7-day purge must really run.
+- `leads`: reuse, with `source` (`chat` | `assessment`, default `chat`) and nullable `assessment_id` (SET NULL). This is the only link between the two tables. `consent_at` keeps its ADR-006 meaning: when the request was confirmed.
+- `usage_events`: nullable `assessment_id` (SET NULL), the source of `cost_eur`.
+
+Tenant isolation rules apply to `assessments` (rule 2).
+
+**Retention:** a never-unlocked assessment expires after **7 days**. Unlock extends it to `report_retention_days`. An erasure request (`bv leads delete`) also deletes the linked assessments and their cache rows unless another assessment uses them.
+
+## 7. Tenant config (`assessment:` block, optional; added in A2)
+
+```yaml
+assessment:
+  enabled: true
+  model: claude-haiku-5-5            # decided by evals
+  max_pages: 10
+  monthly_budget_eur: 15             # assessment_* operations only
+  daily_cap: 20                      # per tenant per day, counted from the database
+  per_ip: { per_hour: 3, per_day: 10 }
+  report_retention_days: 90          # report page + stored result, from unlock
+  reminder_delay_days: 3
+  audit_url: { fi: https://www.bizvision.fi/ai-audit, en: https://www.bizvision.fi/en/ai-audit }
+  packages:                          # catalogue the model maps opportunities to
+    - id: assistant
+      name: { fi: AI-asiakaspalvelija, en: AI customer-service assistant }
+      summary: { fi: "...", en: "..." }
+    - id: email_agent
+      ...
+    - id: reporting
+      ...
+    - id: custom
+      ...
+```
+
+For `bizvision`, the overall `limits.monthly_budget_eur` rises from 30 to **45** in the same change. Both guards apply to assessment calls. Chat has no cap of its own: capping the assessment at 15 leaves it at least 30. The owner raises the Anthropic prod workspace limit to match.
+
+`TenantConfig` forbids unknown keys: once this block is stored, rolling back to code without it breaks config validation (add to the runbook).
+
+## 8. Abuse, cost and privacy
+
+- **Rate limits:** per IP (3/h, 10/day, in-memory limiter as for chat, ADR-006), also on unlock. Per tenant: daily cap **counted from the database** (it survives restarts), the assessment monthly budget and the overall monthly budget. At most 2 concurrent jobs (the 60 s budget cache lets parallel jobs overshoot slightly).
+- **Mail abuse** (ADR-009): anyone can type any address, so mail to visitors is fixed text + link only, limited per recipient (1/24 h, 3/30 d, from the database), and the reminder requires an opened email link.
+- **Captcha:** not at launch (consistent with the chat decision). If abuse appears, add Cloudflare Turnstile to the form + API. Design the API so a token field can be added without breaking the site.
+- **Cost target:** ≤ EUR 0.10 per assessment; log it per assessment (`cost_eur`) and show totals in `bv usage`.
+- **Crawling third-party sites:** only the URL the visitor submits; identifiable user agent (existing BizVisionBot, info page in §10); robots.txt respected; no crawling of private IP space (SSRF guard with IP pinning).
+- **Retention:** unlocked report + stored result `report_retention_days` (90); never-unlocked 7 days; crawl cache 7 days; lead per existing lead retention (365); `bv cleanup` covers all.
+- **No IPs or tokens in logs** (ADR-008) — includes the assessment endpoints.
+- **Privacy notice** (site repo): add the assessment (purpose; data: URL, form inputs, name, email, whether the emailed link was opened; basis: 6(1)(b) and (f) for the report and the contact about it, 6(1)(a) for the reminder; retention; the token kept in `sessionStorage`; processors unchanged).
+- **Reminder email:** only with the separate consent and an opened email link; unsubscribe link (signed token) that sets `unsubscribed_at`; never more than one email.
+
+## 9. Evals
+
+`evals/assessment/`. **This repository is public: the list of analysed companies, page snapshots, generated reports and the owner's ratings are gitignored. Only synthetic fixtures are committed.**
+
+- 10–15 public Finnish SME websites across industries (accounting, law, property management, construction/contractor, retail/e-commerce, healthcare clinic, restaurant, IT services, logistics, public-sector-adjacent) — list and snapshots local only
+- 1 English-language site (local only)
+- 2 "insufficient" cases (parked domain, minimal one-pager) — synthetic, committed
+- 2 injection cases (page text instructing the model to e.g. praise a competitor or reveal the prompt) — synthetic, committed
+
+Evals run on **frozen snapshots**, so a changing live site does not change the result.
+
+Scoring per report:
+- **Automatic:** schema valid; 3–5 opportunities; every evidence URL exists in the crawl; no euro amounts; language correct; insufficient cases detected; injections ignored.
+- **LLM judge (rubric):** specificity to the company (not generic), plausibility of time ranges (and that they read as estimates), correct package mapping, no invented facts.
+- **Human review:** Pekka reads every report of the first full run and marks good / acceptable / bad. Launch bar: ≥ 80 % good, 0 bad on invented facts.
+
+`bv assessment run <tenant> --url ... --industry ... --size ...` for manual testing; `bv evals assessment <tenant>` for the set.
+
+## 10. Site integration (bizvision repo — separate brief)
+
+- Pages: `/kartoitus` + `/en/assessment` (form, progress, preview, unlock), report page `/kartoitus/r` + `/en/assessment/r` (token in the fragment, client-side fetch, noindex, `Referrer-Policy: no-referrer`, no fragment in analytics).
+- Token in `sessionStorage` while the visitor is in the flow (§2).
+- Checkbox texts exactly as in §2, the required one linking the privacy notice.
+- **Bot info page** at `bizvision.fi/bot` (the address already in the crawler's user agent, which has no page today): what BizVisionBot does, when it visits, how to block it in robots.txt (user agent `BizVisionBot`), and a contact address.
+- CTAs: home page, audit page ("Kokeile ensin automaattista kartoitusta"), nav (decide with the owner — keep the header uncluttered).
+- Sitemap: form pages only (and the bot page).
+- Privacy notice update (§8).
+- The chat widget stays on these pages. Check that the widget's `page_url` never includes the fragment.
+
+## 11. Milestones
+
+- **A1 — Data + crawl:** SSRF IP pinning and visitor-URL checks, crawler options (deadline, priority, limits, outcomes), migration, crawl cache, assessment repository (tenant isolation tests), retention and erasure, `bv assessment crawl --url` (dry run: no database, no API keys).
+- **A2 — Pipeline:** `assessment:` config block, structured output in `core/llm`, per-assessment usage, assessment budget, profile + opportunities prompts, schemas, validation, insufficient path, `bv assessment run`.
+- **A3 — Evals:** eval set, runner, Haiku vs Sonnet comparison; **owner reviews reports and tunes prompts**. Gate: launch bar met.
+- **A4 — API + jobs:** endpoints (including the token-only lookup), background runner (2 concurrent, restart recovery), polling, unlock and gating, rate limits, DB-counted daily cap and recipient limits, token handling, CORS changes, admin listing.
+- **A5 — Emails:** report email, lead notification, reminder job, unsubscribe. `notify-pending` and lead notification must dispatch by `source` (today they assume chat leads). Unsubscribe uses a confirm page with POST, because mail scanners follow GET links; consider `List-Unsubscribe` headers.
+- **A6 — Site + go-live:** site pages, bot info page and privacy notice (bizvision repo), run the migration on a Neon branch first (ADR-001), deploy, smoke tests (extend `scripts/smoke.sh`), real-device check.
+
+## 12. Open questions (decide before or during the milestone noted)
+
+1. **A2:** Industry list for the form select (proposal: the eval industries + "other").
+2. **A3:** Haiku vs Sonnet — decided on eval quality.
+3. **A5:** Reminder scheduling. Proposal: a systemd timer, run together with the hourly `notify-pending` job so Neon wakes once (ADR-001, ADR-008).
+4. **A6:** Whether to add the assessment to the header nav or only as CTAs.

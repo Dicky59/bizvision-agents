@@ -12,8 +12,8 @@ Products built on the platform (in build order):
 
 | Phase | Product | Folder | Status |
 |---|---|---|---|
-| 1 | Shared core + AI customer-service assistant (website chatbot) | `core/`, `agents/assistant/`, `widget/` | **In progress** |
-| 2 | AI automation assessment tool (lead magnet on bizvision.fi/kartoitus) | `agents/assessment/` | Planned |
+| 1 | Shared core + AI customer-service assistant (website chatbot) | `core/`, `agents/assistant/`, `widget/` | **In production** |
+| 2 | AI automation assessment tool (lead magnet on bizvision.fi/kartoitus) | `agents/assessment/` | **In progress** |
 | 3 | Email agent (M365 / Gmail: classify, route, draft replies) | `agents/email/` | Planned |
 | 4 | Reporting automation (data sources → AI-written periodic report) | `agents/reporting/` | Planned |
 
