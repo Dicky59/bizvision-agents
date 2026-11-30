@@ -139,7 +139,7 @@ M3 turns a tenant's website, files and FAQ into searchable chunks. Running the c
 ### Consequences
 - Re-running `bv ingest` is cheap: unchanged pages cost no embedding call and no `usage_events` row.
 - A very large site needs `ingest.max_pages` raised for removal detection to work.
-- The DNS-rebinding gap is documented and must be closed before untrusted URLs are crawled.
+- The DNS-rebinding gap is documented and must be closed before untrusted URLs are crawled. *(Closed 2026-11-30 by IP pinning, ADR-011.)*
 - Changing the crawler's identity rules (normalisation/canonical) later would orphan existing source rows; a reindex handles it.
 
 ## ADR-005 — M4: assistant graph
@@ -304,3 +304,31 @@ The assessment is plain async functions in `agents/assessment/`. LangGraph stays
 ### Consequences
 - Less machinery, and restart recovery works from the database row alone.
 - Revisit if the pipeline gains branching or tool loops.
+
+---
+
+## ADR-011 — Phase 2 A1: fetching untrusted sites, and what we keep (2026-11-30)
+
+**Status:** Accepted
+
+### Context
+The assessment crawls whatever address an anonymous visitor types. ADR-004 left a DNS-rebinding gap, the tenant crawler was built for sites we choose, and the spec's cache, token and data model had gaps found in review.
+
+### Decision
+- **IP pinning** (`core/ingest/pinned.py`). An httpcore network backend resolves the host, rejects it if any address is non-public, and connects to a validated address. TLS server name, certificate check and `Host` still use the hostname. Rewriting URLs to IPs was rejected: pooled connections could be reused across hosts. httpx has no public hook, so a transport subclass replaces its private `_pool` (guarded by a test). It applies to every user of `make_client`, tenant ingest included. Environment proxies are ignored. `httpcore` is now a declared dependency. NAT64 prefixes count as non-public.
+- **Visitor URLs are stricter** than tenant URLs (`parse_visitor_url`): ports 80/443 (enforced again at connect time, so redirects cannot leave them), no IP literals, credentials or internal names.
+- **Crawler options** (`CrawlOptions`, `core/ingest/site_crawl.py`): 10 pages, 25 s overall deadline (sitemaps get at most 30 % of it), 2 MB per response, 5 sitemaps, no PDFs, 8000 characters of text per page. Defaults leave tenant ingestion as it was.
+- **Shared hosts** (facebook.com, sites.google.com, ...): only the submitted page is read. The host's front page and other paths belong to someone else. The list is hand-kept and cannot be complete: another path-hosted platform would get its front page and linked pages crawled too.
+- **Page ranking** is a fi/en/sv keyword heuristic on the URL path. A keyword in a long or numbered slug counts for much less (found on a real site where campaign pages took most slots). Short section pages can hold little text; A3 evals should show whether selection needs content signals.
+- **Outcomes:** only `no_content` is a statement about the site. `unreachable`, `blocked` and `robots_disallowed` mean we could not read it.
+- **Three crawler bugs fixed:** robots.txt was cached before it had loaded (a concurrent request saw "allow all"); network errors on robots.txt or sitemaps escaped the crawl; a malformed link raised. An unreachable robots.txt now means nothing on that origin is fetched (RFC 9309).
+- **Crawl cache** keyed by host without `www.` plus path **and query**, never by domain. **Tenant-independent**, an explicit exception to architecture rule 2: it holds public page text and nothing about who asked. It can still contain personal data, so it lives 7 days and `bv cleanup` purges it on every run (with the daily timer, at most about 8 days).
+- **Tokens** are derived: `HMAC-SHA256(ASSESSMENT_TOKEN_SECRET, assessment_id | purpose)`, only hashes stored (implemented in A4). The emailed link has its own token and hash, so `email_link_opened_at` shows the mail was opened. The caller picks the assessment id for this reason.
+- **One link between leads and assessments:** `leads.assessment_id`. `usage_events.assessment_id` is the source for per-assessment cost. Both are `ON DELETE SET NULL`: leads and cost records outlive reports.
+- **Retention:** a never-unlocked assessment expires after 7 days, an unlocked one after `report_retention_days` (the expiry is set by the code that creates and unlocks, A4). Erasure by email deletes the linked assessments, and their cached pages unless another assessment uses them.
+
+### Consequences
+- Rotating the token secret breaks links that would be rebuilt later; links already sent keep working through the stored hashes.
+- Erasure finds assessments through leads. If a tenant set `lead_retention_days` below the report retention, a report could outlive its lead and then only expire on its own. The defaults (365 and 90 days) avoid this.
+- An httpx or httpcore upgrade could break pinning; the guard test fails loudly, and the manual check is a real HTTPS fetch.
+- Residual: a JavaScript-only site reads as `no_content`; a bot challenge page served with status 200 reads as content, and the pipeline's sufficiency check (A2) has to catch it.

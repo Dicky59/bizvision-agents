@@ -1,6 +1,7 @@
 # bizvision-agents
 
-Multi-tenant agent platform of BizVision Oy. Phase 1: shared core + AI customer-service assistant.
+Multi-tenant agent platform of BizVision Oy. Phase 1 (shared core + AI customer-service assistant)
+is in production; phase 2 (AI automation assessment) is in progress.
 See `CLAUDE.md` for conventions and `docs/specs/` for the specs.
 
 ## Quick start (Git Bash)
@@ -75,6 +76,16 @@ Real API calls (Haiku run: about EUR 0.04; Sonnet about 20x). Prints pass rate, 
 TTFT median/p90, cost, flaky cases and a min_relevance calibration table; exits 1 below target
 (>= 90 % pass, 100 % injection). Cases live in `evals/<slug>.yaml`.
 
+## Assessment (phase 2, in progress)
+
+```bash
+uv run bv assessment crawl --url yritys.fi     # dry run: which pages would be read
+```
+
+No database, tenant or API keys. It applies the rules for visitor-typed URLs and the assessment
+crawl limits (10 pages, 25 s), prints the pages in priority order and the outcome, and exits 1 if
+nothing was readable.
+
 ## Public API
 
 ```bash
@@ -97,8 +108,8 @@ Public routes require an `Origin` listed in the tenant's `allowed_origins`. Rele
 ```bash
 uv run bv leads list bizvision                 # newest first; PENDING = notification not sent
 uv run bv leads notify-pending bizvision       # retry failed notification emails
-uv run bv leads delete bizvision a@example.com # erasure request (lead + its conversation)
-uv run bv cleanup                              # retention: expired conversations and old leads
+uv run bv leads delete bizvision a@example.com # erasure request (lead, conversation, assessment)
+uv run bv cleanup                              # retention: conversations, leads, assessments, crawl cache
 uv run bv usage bizvision --month 2026-11
 uv run pytest -m live -k resend                # sends ONE real test email to the handoff address
 ```

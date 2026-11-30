@@ -1,6 +1,6 @@
 # Phase 2 — AI automation assessment tool ("kartoitustyökalu")
 
-**Status:** In progress (milestone A1). Amended 2026-11-30 after the spec review.
+**Status:** In progress (A1 implemented, not deployed). Amended 2026-11-30 after the spec review.
 **Owner:** Pekka Laine / BizVision Oy
 **Depends on:** Phase 1 (in production at agents.bizvision.fi)
 **Done when:** a visitor on bizvision.fi/kartoitus enters their company website, sees a personalised preview within ~60 s, unlocks the full report and receives a link to a private report page by email, and BizVision gets a lead notification. A visitor who ticked the reminder box and opened the emailed link gets one reminder 3 days later.
@@ -85,11 +85,11 @@ agents/assessment/  (pipeline, prompts, schemas)
 1. **Validate input:** normalise the URL (add `https://` if the scheme is missing). Visitor URLs are stricter than tenant ingest URLs: http(s) on ports 80/443 only; no IP literals, no credentials, no dotless, `.local` or `.internal` hosts; length cap.
 2. **SSRF guard:** the connection is **pinned to a validated IP address**, which closes the DNS-rebinding gap of ADR-004. This must be in place before untrusted URLs are crawled (A1).
 3. **Crawl** (crawler reuse needs new options):
-   - homepage (plus the submitted page, if deeper) + other same-site pages, 10 in total, **prioritising** service/product/about/contact pages from both sitemap and homepage links
+   - homepage (plus the submitted page, if deeper; on shared hosts such as facebook.com or sites.google.com only the submitted page) + other same-site pages, 10 in total, **prioritising** service/product/about/contact pages from both sitemap and homepage links
    - a redirect of the start page to another domain moves the crawl to that domain
    - limits: **25 s total deadline** (pages fetched by then are used), 2 MB per response, a cap on sitemaps and on text per page, no PDFs. Respect robots.txt.
    - outcomes are distinct: `ok`, `unreachable`, `blocked`, `robots_disallowed`, `no_content`
-   - **Cache:** reuse extracted text for 7 days, keyed by the **normalised start URL** (host without `www.`, plus path) — never by domain alone, because unrelated companies share domains (`facebook.com/…`, `sites.google.com/view/…`). Failed, empty and deadline-truncated crawls are not cached. A crawl made with a smaller page limit is not reused for a larger one.
+   - **Cache:** reuse extracted text for 7 days, keyed by the **normalised start URL** (host without `www.`, plus path and query) — never by domain alone, because unrelated companies share domains (`facebook.com/…`, `sites.google.com/view/…`). Failed, empty and deadline-truncated crawls are not cached. A crawl made with a smaller page limit is not reused for a larger one.
 4. **Profile** (LLM, structured JSON): company name, what they do, customers, offering, signals of manual work (forms, quote requests, booking, contact channels, languages, locations), content sufficiency flag. The total page text sent to the model is capped (cost target, §8).
 5. **Opportunities** (LLM, structured JSON per §3), conditioned on profile + industry + size + "what takes time" + the tenant's package catalogue (config).
 6. **Validate** the JSON (schema), drop opportunities without evidence URLs that exist in the crawl, cap at 5. If fewer than 3 remain, retry once, then fall back to "insufficient". An existing URL does not prove grounding; the evals judge that.
