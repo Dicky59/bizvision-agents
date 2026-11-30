@@ -16,6 +16,8 @@ EXPECTED_TABLES = {
     "messages",
     "leads",
     "usage_events",
+    "assessments",
+    "assessment_crawls",
 }
 
 
@@ -78,6 +80,7 @@ async def test_upgrade_and_downgrade(test_engine: AsyncEngine, test_database_url
             )
         }
         assert "ix_leads_tenant_email" in lead_indexes
+        assert {"source", "assessment_id"} <= lead_cols
 
     run_alembic(test_database_url, "downgrade", "base")
     async with test_engine.connect() as conn:
@@ -90,3 +93,40 @@ async def test_upgrade_and_downgrade(test_engine: AsyncEngine, test_database_url
         assert not (EXPECTED_TABLES & tables)
 
     run_alembic(test_database_url, "upgrade", "head")
+
+
+async def test_0006_marks_existing_leads_as_chat_and_downgrades(
+    test_engine: AsyncEngine, test_database_url: str
+) -> None:
+    run_alembic(test_database_url, "upgrade", "head")
+    run_alembic(test_database_url, "downgrade", "0005")
+    try:
+        async with test_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO tenants (id, slug, name, config, public_key, status) VALUES "
+                    "(gen_random_uuid(), 't-mig0006', 'M', '{}', 'pk_mig0006', 'active')"
+                )
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO leads (id, tenant_id, name, email, consent_at, "
+                    "privacy_notice_version) SELECT gen_random_uuid(), id, 'n', 'a@example.com', "
+                    "now(), 'v1' FROM tenants WHERE slug = 't-mig0006'"
+                )
+            )
+        run_alembic(test_database_url, "upgrade", "head")
+        async with test_engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT l.source, l.assessment_id FROM leads l JOIN tenants t "
+                        "ON t.id = l.tenant_id WHERE t.slug = 't-mig0006'"
+                    )
+                )
+            ).one()
+        assert (row.source, row.assessment_id) == ("chat", None)
+    finally:
+        run_alembic(test_database_url, "upgrade", "head")
+        async with test_engine.begin() as conn:
+            await conn.execute(text("DELETE FROM tenants WHERE slug = 't-mig0006'"))

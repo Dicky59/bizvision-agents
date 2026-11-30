@@ -10,6 +10,7 @@ from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from core.assessments import repository as assessment_repo
 from core.leads import repository as repo
 from core.notify.leads import (
     TRANSCRIPT_MAX_MESSAGES,
@@ -112,6 +113,7 @@ async def notify_pending(
 class CleanupResult:
     conversations: int
     leads: int
+    assessments: int
 
 
 async def cleanup_tenant(
@@ -120,11 +122,12 @@ async def cleanup_tenant(
     cfg: TenantConfig,
     now: datetime | None = None,
 ) -> CleanupResult:
-    """Retention job for one tenant: expired conversations (messages cascade) and leads older
-    than `handoff.lead_retention_days`."""
+    """Retention job for one tenant: expired conversations (messages cascade), expired
+    assessments, and leads older than `handoff.lead_retention_days`."""
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(days=cfg.handoff.lead_retention_days)
     async with sessionmaker() as s, s.begin():
         conversations = await repo.delete_expired_conversations(s, tenant_id, now)
         leads = await repo.delete_expired_leads(s, tenant_id, cutoff)
-    return CleanupResult(conversations, leads)
+        assessments = await assessment_repo.delete_expired(s, tenant_id, now)
+    return CleanupResult(conversations, leads, assessments)

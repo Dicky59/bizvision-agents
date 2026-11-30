@@ -11,6 +11,7 @@ from datetime import datetime
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.assessments import repository as assessment_repo
 from core.db.models import Conversation, Lead
 from core.db.models import Message as MessageRow
 
@@ -103,17 +104,20 @@ async def mark_notified(
 class Erased:
     leads: int
     conversations: int
+    assessments: int
 
 
 async def delete_by_email(session: AsyncSession, tenant_id: uuid.UUID, email: str) -> Erased:
-    """Erasure request: the tenant's leads with this address (case-insensitive) and the
-    conversations they came from (their messages go with them via ON DELETE CASCADE)."""
-    match = select(Lead.id, Lead.conversation_id).where(
+    """Erasure request: the tenant's leads with this address (case-insensitive), the
+    conversations they came from (their messages go with them via ON DELETE CASCADE) and the
+    assessments they came from, with those assessments' cached pages."""
+    match = select(Lead.id, Lead.conversation_id, Lead.assessment_id).where(
         Lead.tenant_id == tenant_id, func.lower(Lead.email) == email.strip().lower()
     )
     rows = (await session.execute(match)).all()
     lead_ids = [r[0] for r in rows]
     conv_ids = [r[1] for r in rows if r[1] is not None]
+    assessment_ids = [a for r in rows if (a := r[2]) is not None]
     if lead_ids:
         await session.execute(
             delete(Lead).where(Lead.tenant_id == tenant_id, Lead.id.in_(lead_ids))
@@ -124,7 +128,8 @@ async def delete_by_email(session: AsyncSession, tenant_id: uuid.UUID, email: st
                 Conversation.tenant_id == tenant_id, Conversation.id.in_(conv_ids)
             )
         )
-    return Erased(len(lead_ids), len(conv_ids))
+    assessments = await assessment_repo.erase(session, tenant_id, assessment_ids)
+    return Erased(len(lead_ids), len(conv_ids), assessments)
 
 
 async def delete_expired_leads(

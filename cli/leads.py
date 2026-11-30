@@ -1,10 +1,13 @@
 """`bv leads ...` and `bv cleanup`: lead inspection, notification retry, erasure, retention."""
 
+from datetime import UTC, datetime
+
 import typer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from cli import deps
 from cli.tenants import _fail, run_with_sessionmaker
+from core.assessments import crawl_cache
 from core.leads import repository as repo
 from core.leads.service import cleanup_tenant, notify_pending
 from core.tenants.config import TenantConfig
@@ -57,16 +60,21 @@ def delete_cmd(
     email: str = typer.Argument(..., help="Erase every lead with this address"),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation"),
 ) -> None:
-    """Erasure request: deletes the leads for this address and the conversations they came from."""
+    """Erasure request: deletes this address's leads, with their conversations and assessments."""
     if not yes:
-        typer.confirm(f"Delete all leads (and linked conversations) for {email}?", abort=True)
+        typer.confirm(
+            f"Delete all leads (and linked conversations and assessments) for {email}?", abort=True
+        )
 
     async def run(sm: SessionMaker) -> None:
         async with sm() as s:
             tenant_id, _ = await deps.load_tenant(s, slug)
         async with sm() as s, s.begin():
             erased = await repo.delete_by_email(s, tenant_id, email)
-        typer.echo(f"Deleted {erased.leads} lead(s) and {erased.conversations} conversation(s).")
+        typer.echo(
+            f"Deleted {erased.leads} lead(s) and {erased.conversations} conversation(s), "
+            f"{erased.assessments} assessment(s)."
+        )
 
     run_with_sessionmaker(run)
 
@@ -74,9 +82,14 @@ def delete_cmd(
 def cleanup(
     slug: str | None = typer.Argument(None, help="Tenant slug (default: all tenants)"),
 ) -> None:
-    """Retention job: delete expired conversations and leads older than lead_retention_days."""
+    """Retention job: delete expired conversations, assessments and cached crawls, and leads
+    older than lead_retention_days."""
 
     async def run(sm: SessionMaker) -> None:
+        # The crawl cache belongs to no tenant: purged on every run, whatever the arguments.
+        async with sm() as s, s.begin():
+            cached = await crawl_cache.delete_expired(s, datetime.now(UTC))
+        typer.echo(f"crawl cache: deleted {cached} expired crawl(s).")
         async with sm() as s:
             if slug is None:
                 rows = await list_tenants(s)
@@ -88,6 +101,9 @@ def cleanup(
             raise _fail("No tenants.")
         for tenant_id, cfg, name in targets:
             res = await cleanup_tenant(sm, tenant_id, cfg)
-            typer.echo(f"{name}: deleted {res.conversations} conversation(s), {res.leads} lead(s).")
+            typer.echo(
+                f"{name}: deleted {res.conversations} conversation(s), {res.leads} lead(s), "
+                f"{res.assessments} assessment(s)."
+            )
 
     run_with_sessionmaker(run)

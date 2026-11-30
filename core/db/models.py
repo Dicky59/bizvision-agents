@@ -13,6 +13,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
@@ -138,10 +139,93 @@ class Message(IdTimestampMixin, Base):
     confidence: Mapped[float | None] = mapped_column(Numeric(5, 4))
 
 
+def _ts() -> Mapped[datetime | None]:
+    return mapped_column(DateTime(timezone=True))
+
+
+def _assessment_fk() -> Mapped[uuid.UUID | None]:
+    return mapped_column(
+        UUID(as_uuid=True), ForeignKey("assessments.id", ondelete="SET NULL"), index=True
+    )
+
+
+class AssessmentCrawl(IdTimestampMixin, Base):
+    """Extracted text of a visitor-submitted site, reused for 7 days. Tenant-independent on
+    purpose (ADR-011); the pages are public but may still hold personal data."""
+
+    __tablename__ = "assessment_crawls"
+    __table_args__ = (
+        UniqueConstraint("cache_key", name="uq_assessment_crawls_cache_key"),
+        Index("ix_assessment_crawls_crawled_at", "crawled_at"),
+    )
+
+    cache_key: Mapped[str] = mapped_column(Text, nullable=False)
+    normalised_domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    pages: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
+    max_pages: Mapped[int] = mapped_column(Integer, nullable=False)
+    crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class Assessment(IdTimestampMixin, Base):
+    __tablename__ = "assessments"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending','crawling','analysing','writing','ready',"
+            "'insufficient','failed')",
+            name="ck_assessments_status",
+        ),
+        UniqueConstraint("token_hash", name="uq_assessments_token_hash"),
+        UniqueConstraint("email_token_hash", name="uq_assessments_email_token_hash"),
+        Index("ix_assessments_tenant_created", "tenant_id", "created_at"),
+        Index("ix_assessments_expires_at", "expires_at"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="pending", server_default="pending"
+    )
+    language: Mapped[str] = mapped_column(String(8), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    normalised_domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    industry: Mapped[str] = mapped_column(String(64), nullable=False)
+    company_size: Mapped[str] = mapped_column(String(16), nullable=False)
+    pain_point: Mapped[str | None] = mapped_column(Text)
+    crawl_cache_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("assessment_crawls.id", ondelete="SET NULL"),
+        index=True,
+    )
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    preview: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    email_token_hash: Mapped[str | None] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    heartbeat_at: Mapped[datetime | None] = _ts()
+    completed_at: Mapped[datetime | None] = _ts()
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    cost_eur: Mapped[float] = mapped_column(
+        Numeric(18, 10), nullable=False, default=0, server_default="0"
+    )
+    unlocked_at: Mapped[datetime | None] = _ts()
+    report_emailed_at: Mapped[datetime | None] = _ts()
+    email_link_opened_at: Mapped[datetime | None] = _ts()
+    reminder_consent_at: Mapped[datetime | None] = _ts()
+    reminder_sent_at: Mapped[datetime | None] = _ts()
+    unsubscribed_at: Mapped[datetime | None] = _ts()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class Lead(IdTimestampMixin, Base):
     __tablename__ = "leads"
+    __table_args__ = (CheckConstraint("source IN ('chat','assessment')", name="ck_leads_source"),)
 
     tenant_id: Mapped[uuid.UUID] = _tenant_fk()
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="chat", server_default="chat"
+    )
+    assessment_id: Mapped[uuid.UUID | None] = _assessment_fk()
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="SET NULL"), index=True
     )
@@ -163,6 +247,7 @@ class UsageEvent(IdTimestampMixin, Base):
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="SET NULL")
     )
+    assessment_id: Mapped[uuid.UUID | None] = _assessment_fk()
     operation: Mapped[str] = mapped_column(String(32), nullable=False)
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     model: Mapped[str] = mapped_column(String(100), nullable=False)
