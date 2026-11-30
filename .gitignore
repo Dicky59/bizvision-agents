@@ -9,3 +9,5 @@ widget/dist/
 .pyright/
 *.egg-info/
 tenants/*.local.yaml
+# real companies, page snapshots, reports and ratings: the repository is public (spec §9)
+evals/assessment/local/

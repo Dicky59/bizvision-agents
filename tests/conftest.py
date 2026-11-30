@@ -13,6 +13,8 @@ from core.config import get_settings
 from core.db.models import Tenant
 from core.db.session import make_engine
 
+ROOT = Path(__file__).resolve().parent.parent
+
 
 @pytest.fixture(scope="session")
 def test_database_url() -> str:
@@ -33,7 +35,7 @@ def migrated_db(test_database_url: str) -> None:
     """Ensure the bv_test schema is at head (never touches the dev database)."""
     subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "head"],
-        cwd=Path(__file__).resolve().parent.parent,
+        cwd=ROOT,
         env={**os.environ, "ALEMBIC_DATABASE_URL": test_database_url},
         check=True,
         capture_output=True,

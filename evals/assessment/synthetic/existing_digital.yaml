@@ -1,0 +1,57 @@
+# Synthetic companies (spec §9): invented names and pages. Each already has things a careless
+# report would propose.
+
+- id: accounting-with-own-software
+  url: https://tilikaveri.example
+  industry: accounting
+  company_size: "20-49"
+  already_has:
+    - Its own accounting software, Kaveri, included in every service package
+    - Invoicing in Kaveri (e-invoices and email invoices)
+    - Customer and product register in Kaveri
+  pages:
+    - url: https://tilikaveri.example/
+      title: Etusivu
+      text: >-
+        Tilikaveri Oy on tilitoimisto ja ohjelmistotalo. Teemme kirjanpitoa toiminimille ja
+        pienille osakeyhtiöille kiinteällä kuukausihinnalla. Jokaisella asiakkaalla on oma
+        nimetty kirjanpitäjä. Pyydä tarjous lomakkeella, niin asiantuntijamme soittaa sinulle.
+    - url: https://tilikaveri.example/kaveri
+      title: Kaveri-ohjelmisto
+      text: >-
+        Kaveri on itse kehittämämme taloushallinnon ohjelmisto, joka kuuluu jokaiseen
+        palvelupakettiin. Kaverilla lähetät rajattomasti verkko- ja sähköpostilaskuja.
+        Asiakas- ja tuoterekisteriin lisäät asiakkaasi ja tuotteesi, ja ne täyttyvät laskulle
+        valmiiksi. Kuvaat kuitit puhelimella, ja ne siirtyvät kirjanpitäjällesi.
+    - url: https://tilikaveri.example/ukk
+      title: UKK
+      text: >-
+        Miten aloitan? Täytä tarjouspyyntö, sovimme aloituspalaverin ja siirrämme
+        kirjanpitosi meille. Miten toimitan aineiston? Kuvaa kuitit Kaveriin. Muut asiakirjat,
+        kuten lainapaperit ja sopimukset, voit lähettää omalle kirjanpitäjällesi sähköpostilla.
+        Kuinka nopeasti saan vastauksen? Oma kirjanpitäjäsi vastaa arkisin.
+
+- id: accounting-with-scanning-service
+  url: https://paperiton.example
+  industry: accounting
+  company_size: "5-19"
+  already_has:
+    - Scanning service that receives paper and email invoices and brings them into bookkeeping
+  pages:
+    - url: https://paperiton.example/
+      title: Etusivu
+      text: >-
+        Tilitoimisto Paperiton hoitaa pienten yritysten kirjanpidon ja palkanlaskennan
+        Oulussa. Otamme uusia asiakkaita. Ota yhteyttä puhelimitse tai sähköpostilla ja pyydä
+        tarjous. Neuvomme verotuksessa ja yrityksen perustamisessa.
+    - url: https://paperiton.example/skannaus
+      title: Skannauspalvelu
+      text: >-
+        Skannauspalvelumme vastaanottaa paperiset ja sähköpostilla tulevat laskut puolestasi.
+        Lähetä laskut skannauspalvelun osoitteeseen, niin ne luetaan ja siirtyvät
+        kirjanpitoon ilman, että sinun tarvitsee käsitellä paperia.
+    - url: https://paperiton.example/palkat
+      title: Palkanlaskenta
+      text: >-
+        Laskemme palkat kuukausittain. Lähetä tunnit ja poissaolot meille sähköpostilla
+        kuun viimeiseen päivään mennessä. Teemme viranomaisilmoitukset puolestasi.

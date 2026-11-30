@@ -12,6 +12,7 @@ widget/dist
 widget/test-results
 widget/playwright-report
 tenants/*.local.yaml
+evals/assessment/local
 tests
 docs
 workflows

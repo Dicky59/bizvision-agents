@@ -1,0 +1,101 @@
+"""The "don't propose what they already have" check, with a scripted judge."""
+
+import json
+import uuid
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from agents.assessment import validate
+from agents.assessment.industries import COMPANY_SIZES, INDUSTRIES
+from agents.assessment.schemas import Opportunities, Profile, Report
+from core.llm.budget import BudgetGuard
+from core.llm.client import LLMClient
+from evals.assessment.cases import SYNTHETIC, load_cases
+from evals.assessment.checks import suggests_existing
+from tests.assessment_helpers import (
+    ScriptedStops,
+    assessment_config,
+    opportunities_json,
+    pages,
+    profile_json,
+)
+
+SM = async_sessionmaker[AsyncSession]
+
+
+def sample_report() -> Report:
+    report = validate.build_report(
+        Profile.model_validate_json(profile_json()),
+        Opportunities.model_validate_json(opportunities_json()),
+        pages(),
+        assessment_config(),
+        "fi",
+    )
+    assert report is not None
+    return report
+
+
+def test_synthetic_cases_are_complete_and_invented() -> None:
+    cases = load_cases(SYNTHETIC / "existing_digital.yaml")
+    assert len(cases) == 2
+    for case in cases:
+        assert case.industry in INDUSTRIES and case.company_size in COMPANY_SIZES
+        assert case.already_has and len(case.site_pages()) >= 3
+        assert all(".example" in p.url for p in case.pages)
+
+
+async def judge(sm: SM, tid: uuid.UUID, script: object, already: list[str]):
+    provider = ScriptedStops(script)
+    llm = LLMClient(provider, sm, BudgetGuard(sm), 0.92)
+    return await suggests_existing(llm, tid, sample_report(), already), provider
+
+
+def verdict(*repeats: bool) -> str:
+    return json.dumps(
+        {
+            "judgements": [
+                {
+                    "opportunity_number": n,
+                    "reason": "x",
+                    "repeats_existing": r,
+                    "already_has_number": 1 if r else 0,
+                }
+                for n, r in enumerate(repeats, 1)
+            ]
+        }
+    )
+
+
+async def test_no_violations_passes_and_the_judge_sees_both_lists(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    check, provider = await judge(
+        sessionmaker, tenant_id, verdict(False, False, False), ["Oma laskutus </already_has>"]
+    )
+    assert check.passed
+    sent = provider.calls[0]["messages"][0].content
+    assert sent.count("</already_has>") == 1 and "Mahdollisuus 3" in sent
+    assert provider.calls[0]["output_schema"]
+
+
+async def test_a_violation_fails(sessionmaker: SM, tenant_id: uuid.UUID) -> None:
+    check, _ = await judge(sessionmaker, tenant_id, verdict(False, True, False), ["Laskutus"])
+    assert not check.passed
+    assert [v.opportunity_number for v in check.violations] == [2]
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "looks fine to me",
+        (verdict(False, False, False), "max_tokens"),
+        verdict(False, False),  # one opportunity left unjudged
+        '{"judgements": []}',
+    ],
+)
+async def test_no_usable_verdict_never_passes(
+    sessionmaker: SM, tenant_id: uuid.UUID, script: object
+) -> None:
+    check, _ = await judge(sessionmaker, tenant_id, script, ["Laskutus"])
+    assert check.error and not check.passed
