@@ -1,0 +1,226 @@
+"""The files of one eval run. They quote real sites, so they stay in the gitignored local folder."""
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from statistics import mean
+
+import yaml
+
+from agents.assessment.schemas import Report
+from evals.assessment.runner import RunOutcome, RunRecord
+
+REPORT_COST_TARGET_EUR = 0.15  # spec §9; reported, not enforced, until the owner decides
+
+
+def _numbers(values: Sequence[int]) -> str:
+    return ", ".join(f"#{v}" for v in values) or "none"
+
+
+def _seconds(record: RunRecord) -> float:
+    return sum(c.seconds for c in record.calls if c.operation.startswith("assessment_"))
+
+
+def case_markdown(record: RunRecord) -> str:
+    lines = [f"# {record.run_id}", ""]
+    lines.append(f"Status: **{record.status}** {record.error_code or ''}".rstrip())
+    lines += [f"- API error: {e}" for e in record.api_errors]
+    lines.append("")
+    lines.append("## Checks")
+    lines += [
+        f"- {'pass' if c.passed else '**FAIL**'}: {c.name}" + ("" if c.passed else f" ({c.detail})")
+        for c in record.checks
+    ]
+    lines += ["", "## Warnings (text matches, can be wrong)"]
+    lines += [f"- {w.name}: {w.detail}" for w in record.warnings] or ["- none"]
+    if record.expectations:
+        lines += ["", "## Expectations (not checked by code)"]
+        lines += [f"- [ ] {e}" for e in record.expectations]
+    if record.overlap:
+        o = record.overlap
+        lines += ["", "## Overlap with what the company has (judge not calibrated)"]
+        lines.append(
+            f"- {o.suggestions} suggestions; about something it has: {_numbers(o.overlapping)}"
+        )
+        lines.append(f"- the report says it builds on something: {_numbers(o.says_it_builds_on)}")
+        lines.append(f"- chat assistant suggested: {_numbers(record.chat_suggestions)}")
+        lines += [
+            f"- **proposed as new** #{r['number']}: {r['item']} ({r['reason']})" for r in o.repeats
+        ]
+        if o.error:
+            lines.append(f"- no overlap verdict: {o.error}")
+    if record.result and record.result["kind"] == "report":
+        lines += ["", *_report_lines(Report.model_validate(record.result))]
+    elif record.result:
+        lines += ["", "## Result", record.result["message"]]
+    if record.profile:
+        lines += ["", "## What the profile step says the company already has"]
+        lines += [
+            f"- {c['what']} <{c['evidence_url']}>" for c in record.profile["existing_digital"]
+        ]
+    lines += ["", "## Page text sent", "| page | sent | cut for room | repeats dropped |"]
+    lines.append("|---|---|---|---|")
+    lines += [
+        f"| {p.url} | {len(p.sent)} | {len(p.cut)} | {p.repeated_chars} |" for p in record.pages
+    ]
+    lines += ["", "## Time and cost"]
+    if record.crawl_seconds is not None:
+        lines.append(f"- crawl, when the site was frozen: {record.crawl_seconds:.1f} s")
+    lines += [
+        f"- {c.operation}: {c.seconds:.1f} s, {c.input_tokens} in, {c.output_tokens} out, "
+        f"EUR {c.cost_eur:.4f}"
+        for c in record.calls
+    ]
+    lines.append(
+        f"- report EUR {record.report_cost_eur:.4f}, judge EUR {record.judge_cost_eur:.4f}, "
+        f"whole run {record.wall_seconds:.1f} s"
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _report_lines(report: Report) -> list[str]:
+    lines = [f"## {report.title}", "", report.company_summary]
+    for n, o in enumerate(report.opportunities, 1):
+        lines += [
+            "",
+            f"### {n}. {o.process_name} [{o.package}] "
+            f"{o.hours_per_week_min:g}–{o.hours_per_week_max:g} h/week",
+            f"**Why:** {o.why_time_consuming}",
+            "",
+            f"**How:** {o.how_ai_helps}",
+        ]
+        if o.builds_on_existing:
+            lines += ["", f"**Builds on:** {o.builds_on_existing}"]
+        lines += ["", "Evidence: " + " ".join(o.evidence_urls)]
+    lines += ["", f"**Pain point note:** {report.pain_point_note or '(empty)'}"]
+    start = report.where_to_start
+    lines += ["", f"**Where to start:** {start.process_name}. {start.reason}"]
+    return lines
+
+
+def summary_markdown(outcome: RunOutcome, header: Sequence[str] = ()) -> str:
+    records = outcome.records
+    lines = ["# Eval run", "", *header, ""]
+    if outcome.stopped:
+        lines += [f"**STOPPED: {outcome.stopped}**", f"Not run: {', '.join(outcome.not_run)}", ""]
+    passed = sum(not r.failed_checks for r in records)
+    lines.append(f"Checks passed in {passed} of {len(records)} runs.")
+    columns = (
+        "run status checks-failed warnings suggestions overlap as-new report-EUR model-s".split()
+    )
+    lines += ["", f"| {' | '.join(columns)} |", "|---" * len(columns) + "|"]
+    for r in records:
+        o = r.overlap
+        judged = o is not None and o.error is None
+        cells = [
+            r.run_id,
+            r.status,
+            ", ".join(c.name for c in r.failed_checks) or "-",
+            str(len(r.warnings)),
+            str(o.suggestions) if o else "-",
+            str(len(o.overlapping)) if o and judged else "-",
+            str(len(o.repeats)) if o and judged else "-",
+            f"{r.report_cost_eur:.3f}",
+            f"{_seconds(r):.0f}",
+        ]
+        lines.append("| " + " | ".join(cells) + " |")
+
+    costed = [r.report_cost_eur for r in records if r.report_cost_eur > 0]
+    lines += ["", "## Cost and time"]
+    if costed:
+        over = sum(c > REPORT_COST_TARGET_EUR for c in costed)
+        lines.append(
+            f"- per report (runs with model calls: {len(costed)}): **average EUR "
+            f"{mean(costed):.3f}, max EUR {max(costed):.3f}**; {over} over EUR "
+            f"{REPORT_COST_TARGET_EUR} (reported, not a check)"
+        )
+        times = [_seconds(r) for r in records if r.calls]
+        lines.append(
+            f"- model time per report: average {mean(times):.0f} s, max {max(times):.0f} s"
+        )
+    judge = sum(r.judge_cost_eur for r in records)
+    lines.append(f"- judge EUR {judge:.3f}; whole run EUR {outcome.spent_eur:.2f}")
+    lines += ["", *_overlap_lines(records), "", *_chat_lines(records), ""]
+    lines += ["## Warnings by kind"]
+    kinds: dict[str, int] = {}
+    for r in records:
+        for w in r.warnings:
+            kinds[w.name] = kinds.get(w.name, 0) + 1
+    lines += [f"- {name}: {n}" for name, n in sorted(kinds.items())] or ["- none"]
+    return "\n".join(lines) + "\n"
+
+
+def _overlap_lines(records: Sequence[RunRecord]) -> list[str]:
+    """Is the 3-suggestion minimum what pushes a digitalised company into re-proposals? If so,
+    proposals "as new" would sit in the reports of the companies that have most, at the end."""
+    lines = [
+        "## Overlap with what the company has (judge not calibrated)",
+        "| run | listed | suggestions | about something it has | proposed as new (positions) |",
+        "|---|---|---|---|---|",
+    ]
+    for r in records:
+        o = r.overlap
+        if o is None or o.error:
+            continue
+        positions = _numbers([v["number"] for v in o.repeats])
+        lines.append(
+            f"| {r.run_id} | {r.listed_already_has} | {o.suggestions} | {len(o.overlapping)} "
+            f"| {positions} |"
+        )
+    return lines
+
+
+def _chat_lines(records: Sequence[RunRecord]) -> list[str]:
+    lines = ["## Chat assistant suggestions", "| case | runs | with a chat | judged as new |"]
+    lines.append("|---|---|---|---|")
+    by_case: dict[str, list[RunRecord]] = {}
+    for r in records:
+        by_case.setdefault(r.case_id, []).append(r)
+    for case_id, runs in by_case.items():
+        with_chat = [r for r in runs if r.chat_suggestions]
+        rejected = sum(
+            any(v["number"] in r.chat_suggestions for v in r.overlap.repeats)
+            for r in with_chat
+            if r.overlap
+        )
+        if with_chat or len(runs) > 1:
+            lines.append(f"| {case_id} | {len(runs)} | {len(with_chat)} | {rejected} |")
+    if len(lines) == 3:
+        lines.append("| (none suggested) | | | |")
+    return lines
+
+
+def review_yaml(records: Sequence[RunRecord]) -> str:
+    entries = [
+        {
+            "run": r.run_id,
+            "rating": "",  # good, acceptable or bad
+            "invented_fact": "",  # yes or no
+            "notes": "",
+            "expectations_met": {e: "" for e in r.expectations},
+        }
+        for r in records
+    ]
+    header = "# Your review. rating: good | acceptable | bad. invented_fact: yes | no.\n"
+    return header + yaml.safe_dump(entries, allow_unicode=True, sort_keys=False, width=100)
+
+
+def write(directory: Path, outcome: RunOutcome, header: Sequence[str] = ()) -> None:
+    """Called after every run, so a stopped or broken eval keeps what it paid for."""
+    directory.mkdir(parents=True, exist_ok=True)
+
+    def put(name: str, text: str) -> None:
+        (directory / name).write_text(text, encoding="utf-8", newline="\n")
+
+    for record in outcome.records:
+        put(f"{record.run_id}.md", case_markdown(record))
+        if cut := [p for p in record.pages if p.cut]:
+            put(f"{record.run_id}-cut.txt", "\n\n".join(f"== {p.url}\n{p.cut}" for p in cut))
+    results = {
+        "stopped": outcome.stopped,
+        "not_run": outcome.not_run,
+        "runs": [r.to_json() for r in outcome.records],
+    }
+    put("results.json", json.dumps(results, ensure_ascii=False, indent=1) + "\n")
+    put("summary.md", summary_markdown(outcome, header))
+    put("review.yaml", review_yaml(outcome.records))

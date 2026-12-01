@@ -51,7 +51,16 @@ def test_case_defaults_and_features() -> None:
     assert chat.features == [DetectedFeature("chat", "https://a.example/", vendor="Giosg")]
 
 
-@pytest.mark.parametrize("fields", [{"id": "../a"}, {"language": "sv"}, {"expect": "failed"}])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"id": "../a"},
+        {"language": "sv"},
+        {"expect": "failed"},
+        {"industry": "environmental lab"},
+        {"company_size": "10"},
+    ],
+)
 def test_case_rejects(fields: dict[str, str]) -> None:
     with pytest.raises(ValidationError):
         case(**fields)

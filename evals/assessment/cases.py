@@ -4,8 +4,9 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from agents.assessment.industries import COMPANY_SIZES, INDUSTRIES
 from core.ingest.features import DetectedFeature
 from core.ingest.site_crawl import SitePage
 from core.tenants.config import Lang
@@ -36,11 +37,27 @@ class Case(_Strict):
     forbidden: list[str] = Field(default_factory=list)  # must not appear in the report
     # never tuned against: no reports and no prompt changes before the final review
     holdout: bool = False
+    # what else a good report does or avoids, in plain sentences: judged, not string-matched
+    expectations: list[str] = Field(default_factory=list)
     # what the company already has digitally: the report must not propose any of it
     already_has: list[str] = Field(default_factory=list)
     pages: list[Page] = Field(default_factory=list)  # synthetic cases carry their site
     features: list[DetectedFeature] = Field(default_factory=list)  # synthetic cases only
     ground_truth: str | None = None  # for comparing by hand
+
+    @field_validator("industry")
+    @classmethod
+    def _known_industry(cls, value: str) -> str:
+        if value not in INDUSTRIES:
+            raise ValueError(f"not a form industry; one of: {', '.join(INDUSTRIES)}")
+        return value
+
+    @field_validator("company_size")
+    @classmethod
+    def _known_size(cls, value: str) -> str:
+        if value not in COMPANY_SIZES:
+            raise ValueError(f"not a form company size; one of: {', '.join(COMPANY_SIZES)}")
+        return value
 
     def site_pages(self) -> list[SitePage]:
         return [SitePage(**p.model_dump()) for p in self.pages]

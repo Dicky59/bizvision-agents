@@ -28,18 +28,19 @@ from core.llm.anthropic_provider import AnthropicProvider
 from core.llm.budget import BudgetGuard
 from core.llm.client import LLMClient
 from core.notify.sender import EmailSender, make_sender
+from core.retry import MAX_RETRIES
 from core.tenants.config import TenantConfig
 from core.tenants.repository import get_by_slug
 
 SessionMaker = async_sessionmaker[AsyncSession]
 
 
-def _default_llm(sessionmaker: SessionMaker) -> LLMClient:
+def _default_llm(sessionmaker: SessionMaker, *, max_retries: int = MAX_RETRIES) -> LLMClient:
     settings = get_settings()
     if not settings.anthropic_api_key:
         raise _fail("ANTHROPIC_API_KEY is not set (copy .env.example to .env and fill it in)")
     return LLMClient(
-        AnthropicProvider(settings.anthropic_api_key),
+        AnthropicProvider(settings.anthropic_api_key, max_retries=max_retries),
         sessionmaker,
         BudgetGuard(sessionmaker),
         settings.eur_per_usd,
@@ -61,6 +62,8 @@ class Deps:
     delay: float
     make_llm: Callable[[SessionMaker], LLMClient] = _default_llm
     make_sender: Callable[[], EmailSender] = _default_sender
+    # evals stop at the first rate-limit error instead of retrying it
+    make_eval_llm: Callable[[SessionMaker], LLMClient] = partial(_default_llm, max_retries=0)
     # For URLs typed by strangers: also restricted to ports 80/443.
     make_visitor_client: Callable[[], httpx.AsyncClient] = partial(
         _crawler_client, allowed_ports=VISITOR_PORTS

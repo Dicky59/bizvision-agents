@@ -64,7 +64,7 @@ class _Run:
             )
 
     async def pages(
-        self, url: str, max_pages: int, crawl: Crawl, *, use_cache: bool
+        self, url: str, max_pages: int, crawl: Crawl, *, use_cache: bool, store_cache: bool
     ) -> tuple[list[SitePage], list[DetectedFeature], bool]:
         """The site's pages and features, from the cache or a new crawl, and whether it was
         the cache. No pages: the site says nothing."""
@@ -82,7 +82,7 @@ class _Run:
             return [], [], False
         if site.outcome != "ok":
             raise _Failed(site.outcome)  # we could not read it: not the same as an empty site
-        if site.cacheable:
+        if store_cache and site.cacheable:
             async with self.sm() as s, s.begin():
                 now = (await s.execute(select(func.clock_timestamp()))).scalar_one()
                 crawl_id = await crawl_cache.upsert(
@@ -108,7 +108,10 @@ async def run_assessment(
     crawl: Crawl,
     model: str | None = None,
     use_cache: bool = True,
+    store_cache: bool = True,
 ) -> PipelineResult:
+    """Evals pass both cache flags as False: their frozen pages must neither be read from the
+    live crawl cache nor written into it under real addresses."""
     settings = config.assessment
     if settings is None:
         raise ValueError("the tenant has no assessment config")
@@ -141,7 +144,7 @@ async def run_assessment(
     try:
         await run.status("crawling")
         pages, features, cached = await run.pages(
-            row.url, settings.max_pages, crawl, use_cache=use_cache
+            row.url, settings.max_pages, crawl, use_cache=use_cache, store_cache=store_cache
         )
         if pages:
             await run.status("analysing")

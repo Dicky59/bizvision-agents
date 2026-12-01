@@ -455,3 +455,15 @@ async def test_both_budgets_guard_a_scoped_call(
         with pytest.raises(BudgetExceeded):
             await client.complete(**kwargs)
     assert len(rec.requests) == int(allowed)
+
+
+async def test_no_retry_when_retries_are_off() -> None:
+    rec = Recorder([httpx2.Response(429, json={"type": "error", "error": {"type": "x"}})])
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(rec))
+    provider = AnthropicProvider("k", http_client=http, sleep=rec.sleep, max_retries=0)
+    with pytest.raises(anthropic.RateLimitError) as caught:
+        await provider.complete(
+            messages=MSG, system=SYS, model=HAIKU, max_tokens=10, temperature=None
+        )
+    assert len(rec.requests) == 1 and rec.sleeps == []
+    assert caught.value.status_code == 429  # what the eval runner stops on

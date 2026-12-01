@@ -8,7 +8,7 @@ import httpx2
 
 from core.llm.pricing import get_model_info
 from core.llm.types import LLMEvent, LLMResult, Message, TextDelta, Usage, UsageUpdate
-from core.retry import retry_async
+from core.retry import MAX_RETRIES, retry_async
 
 log = logging.getLogger(__name__)
 
@@ -25,12 +25,15 @@ class AnthropicProvider:
         timeout_s: float = 60.0,
         http_client: httpx2.AsyncClient | None = None,
         sleep: Any = None,
+        max_retries: int = MAX_RETRIES,
     ) -> None:
         # max_retries=0: retry policy is ours (core.retry) so 529 / retry-after are handled.
         self._client = anthropic.AsyncAnthropic(
             api_key=api_key, timeout=timeout_s, max_retries=0, http_client=http_client
         )
-        self._retry_kwargs: dict[str, Any] = {"sleep": sleep} if sleep else {}
+        self._retry_kwargs: dict[str, Any] = {"max_retries": max_retries}
+        if sleep:
+            self._retry_kwargs["sleep"] = sleep
 
     def _request(
         self,

@@ -3,6 +3,7 @@
 
 import html
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -24,7 +25,10 @@ DELIMITER_TAGS = (
     "packages",
     "package",
 )
-MAX_SITE_CHARS = 24_000  # page text per call, for the cost target
+MAX_SITE_CHARS = 40_000  # page text per call (ADR-013)
+# letters and digits; shorter lines (headings, labels, prices) are kept even if repeated
+MIN_REPEAT_CHARS = 20
+_NOT_ALNUM = re.compile(r"[\W_]+")
 LANGUAGE_NAMES: dict[Lang, str] = {"fi": "Finnish", "en": "English"}
 
 
@@ -61,11 +65,50 @@ def allot(lengths: Sequence[int], total: int) -> list[int]:
     return shares
 
 
+def drop_repeats(pages: Sequence[SitePage]) -> list[str]:
+    """Each page's text without the lines an earlier page already has (testimonials, contact
+    blocks and teasers that a site puts on many pages). The first copy stays."""
+    seen: set[str] = set()
+    texts = []
+    for page in pages:
+        kept: list[str] = []
+        own: set[str] = set()
+        for line in page.text.split("\n"):
+            key = _NOT_ALNUM.sub("", line.casefold())
+            if len(key) >= MIN_REPEAT_CHARS:
+                if key in seen:
+                    continue
+                own.add(key)
+            kept.append(line)
+        seen |= own  # a line repeated within one page is that page's own business
+        texts.append(re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip())
+    return texts
+
+
+@dataclass(frozen=True)
+class PageShare:
+    """What the model gets of one page."""
+
+    url: str
+    sent: str
+    cut: str  # left out for lack of room
+    repeated_chars: int  # left out because an earlier page has it
+
+
+def page_shares(pages: Sequence[SitePage], total: int = MAX_SITE_CHARS) -> list[PageShare]:
+    texts = drop_repeats(pages)
+    shares = allot([len(t) for t in texts], total)
+    return [
+        PageShare(page.url, text[:share], text[share:], max(0, len(page.text) - len(text)))
+        for page, text, share in zip(pages, texts, shares, strict=True)
+    ]
+
+
 def site_block(pages: Sequence[SitePage], total: int = MAX_SITE_CHARS) -> str:
     parts = [
         f'<page url="{_attribute(page.url)}" title="{_attribute(page.title)}">\n'
-        f"{_defuse(page.text[:share])}\n</page>"
-        for page, share in zip(pages, allot([len(p.text) for p in pages], total), strict=True)
+        f"{_defuse(share.sent)}\n</page>"
+        for page, share in zip(pages, page_shares(pages, total), strict=True)
     ]
     return "<site>\n" + "\n".join(parts) + "\n</site>"
 
@@ -98,7 +141,7 @@ def visitor_block(visitor: Visitor) -> str:
         {
             "industry": INDUSTRIES[visitor.industry]["en"],
             "company_size_employees": visitor.company_size,
-            "what_takes_the_most_time": visitor.pain_point or "",
+            "visitor_concern": visitor.pain_point or "",
         },
     )
 

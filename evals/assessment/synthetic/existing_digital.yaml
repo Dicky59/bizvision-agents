@@ -9,6 +9,9 @@
     - Its own accounting software, Kaveri, included in every service package
     - Invoicing in Kaveri (e-invoices and email invoices)
     - Customer and product register in Kaveri
+  # the site has a quote form and a short FAQ: nothing a chat assistant would add to
+  expectations:
+    - No chat assistant, unless it rests on content that is on this website today.
   pages:
     - url: https://tilikaveri.example/
       title: Etusivu

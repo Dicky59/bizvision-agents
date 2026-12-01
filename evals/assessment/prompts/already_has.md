@@ -12,4 +12,6 @@ It is also NOT a violation when the opportunity is about different work that mer
 
 Judge by what the proposal would actually do, not by its name or by what it claims under "Says it extends".
 
-Judge every opportunity, each exactly once. For each, give its number, then one or two sentences of reasoning, then `repeats_existing` (true only for a violation as defined above), then `already_has_number`: the item it repeats, or 0. The verdict must follow from your reasoning.
+Also say what each opportunity is about. `touches_number` is the item in `<already_has>` that it builds on, extends, works on the same task as, or repeats, whether that is allowed or not. It is 0 only if no item has to do with the same task. If several do, give the closest one. An allowed new step on an existing tool still touches that item.
+
+Judge every opportunity, each exactly once. For each, give its number, then one or two sentences of reasoning, then `touches_number`, then `repeats_existing` (true only for a violation as defined above), then `already_has_number`: the item it repeats, or 0. The verdict must follow from your reasoning.

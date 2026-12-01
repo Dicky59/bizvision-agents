@@ -4,6 +4,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
+from pathlib import Path
 
 import httpx
 import pytest
@@ -221,3 +222,58 @@ def test_run_rejects_bad_input_before_touching_the_database(
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://nobody@127.0.0.1:1/none")
     r = runner.invoke(app, [*run_args("any", "example.com"), option, value])
     assert r.exit_code == 1 and message in r.output
+
+
+# ---------------------------------------------------------------- bv evals assessment
+
+
+def evals_args(slug: str, tmp_path: Path, *extra: str) -> list[str]:
+    local = tmp_path / "cases.yaml"
+    held = "id: held, url: 'https://held.test', industry: it, company_size: '1-4', holdout: true"
+    local.write_text(f"- {{{held}}}\n", encoding="utf-8")
+    base = ["evals", "assessment", slug, "--file", str(local), "--label", "one"]
+    return [*base, "--snapshots", str(tmp_path / "snap"), "--out", str(tmp_path / "runs"), *extra]
+
+
+def use_eval_llm(monkeypatch: pytest.MonkeyPatch, provider: ScriptedStops) -> None:
+    def forbidden(*_: object) -> None:
+        raise AssertionError("an eval run must not need this")
+
+    monkeypatch.setattr(
+        deps,
+        "DEPS",
+        Deps(
+            make_embedder=forbidden,  # type: ignore[arg-type]
+            make_client=forbidden,  # type: ignore[arg-type]
+            resolver=resolve_public,
+            delay=0,
+            make_llm=forbidden,  # type: ignore[arg-type]
+            make_eval_llm=lambda sm: LLMClient(provider, sm, BudgetGuard(sm), 0.92),
+            make_visitor_client=forbidden,  # type: ignore[arg-type]
+        ),
+    )
+
+
+def test_evals_refuse_a_named_holdout_case_before_spending(
+    monkeypatch: pytest.MonkeyPatch, assessment_tenant: tuple[str, str], tmp_path: Path
+) -> None:
+    provider = ScriptedStops()
+    use_eval_llm(monkeypatch, provider)
+    r = runner.invoke(app, evals_args(assessment_tenant[0], tmp_path, "--only", "held"))
+    assert r.exit_code == 1 and "--include-holdout" in r.output
+    assert not provider.calls and not (tmp_path / "runs").exists()
+
+
+def test_evals_print_an_estimate_write_the_run_and_keep_it(
+    monkeypatch: pytest.MonkeyPatch, assessment_tenant: tuple[str, str], tmp_path: Path
+) -> None:
+    provider = ScriptedStops(profile_json(sufficient=False, existing_digital=[]))
+    use_eval_llm(monkeypatch, provider)
+    args = evals_args(assessment_tenant[0], tmp_path, "--only", "insufficient-parked-domain")
+    r = runner.invoke(app, args)
+    assert r.exit_code == 0, r.output
+    assert "Estimated cost: EUR" in r.output and "Budget EUR 5.00" in r.output
+    assert "Checks passed in 1 of 1 runs" in r.output
+    assert (tmp_path / "runs" / "one" / "review.yaml").exists()
+    again = runner.invoke(app, args)
+    assert again.exit_code == 1 and "exists" in again.output and len(provider.calls) == 1

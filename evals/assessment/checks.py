@@ -84,6 +84,8 @@ class Judgement(BaseModel):
 
     opportunity_number: int
     reason: str
+    # the item it is about, allowed or not: how close a report keeps to what the company has
+    touches_number: int  # 0 when it is about none
     repeats_existing: bool
     already_has_number: int  # 0 when it repeats nothing
 
@@ -96,6 +98,14 @@ class _Verdict(BaseModel):
 class ExistingCheck:
     violations: list[Judgement]
     error: bool = False  # no usable verdict
+    judgements: tuple[Judgement, ...] = ()
+
+    @property
+    def overlapping(self) -> list[int]:
+        """Opportunities about something the company already has, rightly or wrongly."""
+        return [
+            j.opportunity_number for j in self.judgements if j.touches_number or j.repeats_existing
+        ]
 
     @property
     def passed(self) -> bool:
@@ -146,4 +156,5 @@ async def suggests_existing(
     judged = sorted(j.opportunity_number for j in verdict.judgements)
     if judged != list(range(1, len(opportunities) + 1)):
         return ExistingCheck([], error=True)  # an opportunity left unjudged has not passed
-    return ExistingCheck([j for j in verdict.judgements if j.repeats_existing])
+    ordered = tuple(sorted(verdict.judgements, key=lambda j: j.opportunity_number))
+    return ExistingCheck([j for j in ordered if j.repeats_existing], judgements=ordered)

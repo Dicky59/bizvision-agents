@@ -65,6 +65,7 @@ def verdict(*repeats: bool) -> str:
                 {
                     "opportunity_number": n,
                     "reason": "x",
+                    "touches_number": 1 if r or n == 3 else 0,
                     "repeats_existing": r,
                     "already_has_number": 1 if r else 0,
                 }
@@ -90,6 +91,8 @@ async def test_a_violation_fails(sessionmaker: SM, tenant_id: uuid.UUID) -> None
     check, _ = await judge(sessionmaker, tenant_id, verdict(False, True, False), ["Laskutus"])
     assert not check.passed
     assert [v.opportunity_number for v in check.violations] == [2]
+    # an allowed step on something existing overlaps without being a violation
+    assert check.overlapping == [2, 3]
 
 
 @pytest.mark.parametrize(
