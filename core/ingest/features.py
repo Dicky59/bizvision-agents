@@ -8,10 +8,11 @@ the HTML. **Finding nothing proves nothing.** HubSpot's general script (`hs-scri
 chat only if the account has it, so it is not counted as chat.
 
 Vendor addresses checked against vendor docs or live deployments on 2026-11-30, except
-Varaa.com, for which no documentation was found: it is matched by its domain alone. Oiva was
-added from a live site that the first list missed.
+Varaa.com, for which no documentation was found: it is matched by its domain alone. Oiva and
+RevDash were added from live sites that the first list missed.
 """
 
+import copy
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -49,6 +50,7 @@ _CHAT: tuple[tuple[str, str, str], ...] = (
     ("Crisp", "client.crisp.chat", ""),
     ("Drift", "js.driftt.com", ""),
     ("Oiva", "app.oivasolutions.ai", ""),
+    ("RevDash", "mf.revdot.ai", "/bot"),
 )
 # loader addresses as they appear inside inline snippets; specific enough not to be a mention
 _CHAT_SNIPPETS: tuple[tuple[str, str], ...] = (
@@ -105,6 +107,17 @@ _OTHER_FORMS = re.compile(
     r"cookie|consent|eväste|evaste|commentform|comment-form|työhakemus|tyohakemus|job-application"
 )
 _SEARCH = re.compile(r"\bsearch\b|searchform|search-form|\bhaku\b|hakulomake")
+# permission to send marketing. "tarjouksia" there means promotions, not a quote the visitor asks
+# for ("tarjouksen")
+_MARKETING_CONSENT = re.compile(
+    r"saa(?:\s+\w+){0,2}\s+lähettää|suostun|suoramarkkinoin|markkinointi(?:lupa|viest|tarkoit)"
+    r"|(?:haluan|haluamme)\s+(?:saada|vastaanottaa|tilata)[^.]{0,60}?"
+    r"(?:uutiskirj|tarjouksia|markkinoin)"
+    r"|(?:send|receive|receiving)\b[^.]{0,60}?(?:offers|marketing|newsletter|promotion)"
+    r"|marketing (?:messages|emails|e-mails|communications?|material)|marknadsföring"
+)
+# elements that can hold a consent sentence and its links
+_TEXT_BLOCKS = frozenset({"label", "p", "li", "span", "div", "small", "legend", "td"})
 
 
 def _host_matches(host: str, expected: str) -> bool:
@@ -208,7 +221,42 @@ def _form_purpose(form: lxml_html.HtmlElement, page: str) -> Purpose | None:
         return None
     if _NEWSLETTER.search(own) and "textarea" not in types:
         return None
-    return _purpose(own, page, has_message="textarea" in types)
+    return _purpose(_purpose_words(form, identity), page, has_message="textarea" in types)
+
+
+def _is_consent(text: str) -> bool:
+    return bool(_MARKETING_CONSENT.search(_words(" ".join(text.split()))))
+
+
+def _holds_consent(element: lxml_html.HtmlElement) -> bool:
+    # a block with a field to type in is the form's own layout, not a consent line
+    typed = ".//textarea|.//select|.//input[not(@type='checkbox') and not(@type='hidden')]"
+    return not element.xpath(typed) and _is_consent(element.text_content())
+
+
+def _purpose_words(form: lxml_html.HtmlElement, identity: str) -> str:
+    """The words that may say what a form is for: what the visitor is shown or asked, without
+    hidden fields and marketing consent. The checks that reject a form read everything."""
+    shown = copy.deepcopy(form)
+    consent = [e for e in shown.iterdescendants() if e.tag in _TEXT_BLOCKS and _holds_consent(e)]
+    # only the innermost: an outer block can also hold the headings around the consent line
+    outer = {a for e in consent for a in e.iterancestors()}
+    for element in consent:
+        if element not in outer:
+            element.drop_tree()
+    visible = [
+        f
+        for f in form.xpath(".//input|.//textarea|.//select")
+        if (f.get("type") or "").lower() != "hidden"
+    ]
+    attributes = (
+        f.get(attribute)
+        for f in visible
+        for attribute in ("name", "placeholder", "aria-label", "value", "id")
+    )
+    # consent text with no block of its own goes sentence by sentence
+    sentences = re.split(r"(?<=[.!?])\s+", " ".join(shown.text_content().split()))
+    return _words(identity, *(t for t in [*attributes, *sentences] if t and not _is_consent(t)))
 
 
 def _template_forms(tree: lxml_html.HtmlElement) -> list[lxml_html.HtmlElement]:

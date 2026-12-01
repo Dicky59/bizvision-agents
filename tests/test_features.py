@@ -30,6 +30,8 @@ def found(body: str, url: str = PAGE, title: str = "Sivu") -> list[tuple[str, st
         ("Drift", '<script src="https://js.driftt.com/include/1/abc.js"></script>'),
         ("Oiva", '<script type="module" src="https://app.oivasolutions.ai/assets/oiva-ai.js">'
          "</script>"),
+        ("RevDash", '<iframe title="RevDash Chatbot" src="https://mf.revdot.ai/bot?mode=widget">'
+         "</iframe>"),
         # held back by a consent tool until the visitor accepts
         ("Tidio", '<script type="text/plain" data-src="https://code.tidio.co/x.js"></script>'),
     ],
@@ -106,6 +108,47 @@ MESSAGE = '<textarea name="viesti"></textarea>'
 )
 def test_form_purposes(purpose: str, html: str) -> None:
     assert found(html) == [("form", purpose)]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        # the shape that was misread: a visible consent line and its copy in a hidden field
+        '<div><input type="checkbox" value="Sähköpostitse">'
+        "<span>Meille saa myöhemmin lähettää tarjouksia ja uutisia.</span></div>"
+        '<input type="hidden" name="label-5" value="Meille saa lähettää tarjouksia.">',
+        # a link inside the sentence
+        '<label><input type="checkbox"> Haluan saada <a href="/x">uutisia</a> '
+        "ja tarjouksia</label>",
+        # no element of its own
+        '<input type="checkbox">Minulle saa lähettää tarjouksia.',
+        '<input type="checkbox" value="Haluan vastaanottaa tarjouksia sähköpostiini">',
+        "<p>You may send me offers and marketing emails.</p>",
+        '<input type="hidden" name="subject" value="Tarjouspyyntö">',
+        '<input type="hidden" name="booking_ref">',
+    ],
+)
+def test_consent_text_and_hidden_fields_do_not_decide_the_purpose(extra: str) -> None:
+    html = form(EMAIL + MESSAGE + extra + "<button>Lähetä</button>")
+    assert found(html) == [("form", "contact")]
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        # the words around a consent line still count
+        "<div><h3>Pyydä tarjous</h3><p>Minulle saa lähettää tarjouksia.</p></div>",
+        '<label><input type="checkbox" name="aihe" value="Haluan tarjouksen"> Tarjous</label>',
+        "<div><p>Pyydä tarjous. Minulle saa lähettää tarjouksia.</p></div><h4>Tarjouspyyntö</h4>",
+    ],
+)
+def test_a_quote_form_with_a_consent_line_is_still_a_quote_form(inner: str) -> None:
+    assert found(form(EMAIL + MESSAGE + inner)) == [("form", "quote")]
+
+
+def test_a_newsletter_form_named_only_in_its_consent_is_still_not_a_contact_form() -> None:
+    inner = EMAIL + "<label><input type='checkbox'> Haluan saada uutiskirjeen</label>"
+    assert found(form(inner)) == []
 
 
 def test_a_form_drawn_from_a_script_template_is_found() -> None:

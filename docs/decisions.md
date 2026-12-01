@@ -388,9 +388,18 @@ Sonnet used the formal plural in Finnish reports despite a rule asking for the i
 - **Re-measured on the 5 affected tuning reports (EUR 0.49, and the synthetic live tests pass):** the problems the rules target did not recur. One sample each, so this is not a rate.
 - **Found by reading the same reports, not fixed:** (1) some descriptions state an internal way of working or a frequency that the pages do not say; (2) workload is still scaled from client or case counts on the site, which the prompt forbids; (3) the 24,000-character page budget cut off text saying that a company already has a function, and a report then proposed it; (4) one report proposed again, as part of a larger step, a routing step the company already has, although the model saw it.
 
+### Fixes before the runner (2026-12-01)
+- **Prompt:** a tool the company offers or has is not evidence that its own task runs through it. The stated-assumption rule applies only to terms in the visitor's own words.
+- **Feature detector:** a form's purpose is no longer read from hidden fields or marketing consent text; RevDash chat is recognised.
+- **Re-run of 3 tuning reports:** no description of an internal way of working was as direct as before, but it is still implied through what a tool does; new unsupported statements of frequency or workload appeared. A routing step the company already has was proposed again.
+- **Why workload is scaled from site figures (from reading the prompts and tracing figures; not tested by removing anything):** no instruction asks for hours to be justified. The profile step puts client and case counts in its summary and work signals, and the second step receives them as facts. That step is told to be specific to the company and to say why the work takes time there, for which those counts are the only company-specific measure. The ban is one sentence, worded as a rule about company size, and "typically" makes a scaled claim look like an allowed assumption. The rule is not changed yet.
+- **Live synthetic test:** it failed once on a chat assistant proposed next to a quote form. Five further runs each of the old and new prompt on that case proposed none, so the failure is intermittent and its cause is not known.
+- **Page budget (measured, nothing kept yet).** Reach is the share of a site's distinct text lines, by characters, that the model receives from pages already cut to 8,000 characters each. Dropping lines an earlier page already has closes the gap on sites that repeat blocks (one went from 74 % to 100 %, one from 66 % to 82 %) but hardly moves others (51 % to 52 %). With repeats dropped and 40,000 characters, the truncated tuning sites reach 87–100 %. One report each: EUR 0.12 for the longest site now, 0.147 at 40,000 and 0.156 at 48,000, against a target of 0.15. Model time did not change clearly (30–43 s).
+- **Step 4 plan approved** with a default run budget of EUR 5.
+
 ### Open items
 - **Eval coverage.** The first real sites cover accounting, legal, property management and IT only. A passed gate would say nothing about the other industries of spec §9, while the public form accepts any visitor. The owner adds retail, construction and healthcare sites before the first full run.
-- **Page budget:** text cut by the per-call budget can hide what the company already has (finding 3 above). Not decided.
-- **Feature detector:** it reads HTML, not CSS, so it also reports a form that the site's own style sheet hides; and it can take a marketing-consent text that mentions offers as the sign of a quote form. Not changed yet.
+- **Page budget:** text cut by the per-call budget can hide what the company already has (finding 3 above). Owner decides after the measurement.
+- **Feature detector:** it reads HTML, not CSS, so it also reports a form that the site's own style sheet hides. Left as it is: reading CSS is much work, and skipping hidden forms would lose real pop-up forms.
 - **Healthcare:** any suggestion that touches patient data must either say that it is special-category personal data under GDPR, or avoid patient data entirely. Not yet in the prompt or the checks.
 
