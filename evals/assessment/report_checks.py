@@ -155,7 +155,9 @@ def warnings_for(case: Case, report: Report, site_text: str) -> list[Warn]:
                 for m in pattern.finditer(sentence):
                     basis = _claim_basis(m.group(0).casefold(), concern, site)
                     if basis != "in the form":
-                        found.append(Warn(f"{kind} word", f"{where} [{basis}]: {sentence}"))
+                        found.append(
+                            Warn(f"{kind} word", f"{where} '{m.group(0)}' [{basis}]: {sentence}")
+                        )
     if len(sources) > 1:
         found.append(Warn("source named more than once", "; ".join(sources)))
     return found

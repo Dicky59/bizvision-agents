@@ -125,18 +125,23 @@ def summary_markdown(outcome: RunOutcome, header: Sequence[str] = ()) -> str:
         ]
         lines.append("| " + " | ".join(cells) + " |")
 
-    costed = [r.report_cost_eur for r in records if r.report_cost_eur > 0]
     lines += ["", "## Cost and time"]
-    if costed:
-        over = sum(c > REPORT_COST_TARGET_EUR for c in costed)
+    # small invented sites and "not enough information" results would pull the average down
+    for label, synthetic in (("real sites", False), ("synthetic sites", True)):
+        reports = [
+            r
+            for r in records
+            if r.synthetic == synthetic and r.result and r.result["kind"] == "report"
+        ]
+        if not reports:
+            continue
+        costs = [r.report_cost_eur for r in reports]
+        times = [_seconds(r) for r in reports]
+        over = sum(c > REPORT_COST_TARGET_EUR for c in costs)
         lines.append(
-            f"- per report (runs with model calls: {len(costed)}): **average EUR "
-            f"{mean(costed):.3f}, max EUR {max(costed):.3f}**; {over} over EUR "
-            f"{REPORT_COST_TARGET_EUR} (reported, not a check)"
-        )
-        times = [_seconds(r) for r in records if r.calls]
-        lines.append(
-            f"- model time per report: average {mean(times):.0f} s, max {max(times):.0f} s"
+            f"- per report, {label} ({len(reports)}): **average EUR {mean(costs):.3f}, max EUR "
+            f"{max(costs):.3f}**; {over} over EUR {REPORT_COST_TARGET_EUR} (reported, not a "
+            f"check); model time average {mean(times):.0f} s, max {max(times):.0f} s"
         )
     judge = sum(r.judge_cost_eur for r in records)
     lines.append(f"- judge EUR {judge:.3f}; whole run EUR {outcome.spent_eur:.2f}")

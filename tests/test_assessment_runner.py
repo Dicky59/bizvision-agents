@@ -379,7 +379,7 @@ def test_a_claim_word_says_where_else_it_appears() -> None:
     text = "Työ toistuu viikoittain."
     report = with_first(finnish_report(), why_time_consuming=text)
     (unsupported,) = warnings_for(case(), report, "Muu teksti.")
-    assert "[not in form or site]" in unsupported.detail
+    assert "'viikoittain' [not in form or site]" in unsupported.detail
     (on_site,) = warnings_for(case(), report, "Kirje lähtee viikoittain.")
     assert "[word is on the site]" in on_site.detail
     assert warnings_for(case(pain_point="Teemme tämän viikoittain"), report, "") == []
@@ -422,7 +422,8 @@ async def test_the_run_folder(sessionmaker: SM, tenant_id: uuid.UUID, tmp_path: 
     ):
         assert expected in page
     summary = (out / "summary.md").read_text("utf-8")
-    assert "average EUR" in summary and "max EUR" in summary and "Label: x" in summary
+    assert "per report, synthetic sites (1): **average EUR" in summary and "max EUR" in summary
+    assert "real sites" not in summary and "Label: x" in summary
     assert "| a | 1 | 3 | 2 | #2 |" in summary
     (entry,) = yaml.safe_load((out / "review.yaml").read_text("utf-8"))
     assert entry["run"] == "a" and entry["rating"] == "" and entry["invented_fact"] == ""
