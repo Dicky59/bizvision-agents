@@ -3,6 +3,9 @@
 `crawl` is a dry run of what the assessment would read from a website: no database, no tenant,
 no API keys. It applies the same URL rules and limits as a visitor-submitted URL.
 
+`snapshot` freezes the crawls of the real eval sites into gitignored files. Like `crawl`, it
+needs no database or API keys.
+
 `run` makes a whole assessment for a tenant, as the API will: it stores a row and spends money.
 """
 
@@ -11,10 +14,14 @@ import hashlib
 import json
 import secrets
 import uuid
-from datetime import timedelta
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated, get_args
 
 import typer
+import yaml
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agents.assessment.industries import COMPANY_SIZES, INDUSTRIES, MAX_PAIN_POINT_CHARS
@@ -29,6 +36,8 @@ from core.ingest.safety import parse_visitor_url
 from core.ingest.site_crawl import SITE_MAX_PAGES, SiteCrawl, crawl_site, site_domain
 from core.llm.pricing import get_model_info
 from core.tenants.config import Lang
+from evals.assessment import snapshots
+from evals.assessment.cases import Case, load_cases
 
 # a never-unlocked assessment is kept this long (spec §6)
 _LOCKED_RETENTION = timedelta(days=7)
@@ -94,6 +103,77 @@ def crawl_cmd(
     result = asyncio.run(run())
     _report(result)
     if result.outcome != "ok":
+        raise typer.Exit(code=1)
+
+
+def _snapshot_line(case_id: str, result: SiteCrawl) -> str:
+    languages = Counter(page.language or "?" for page in result.pages)
+    spoken = ", ".join(f"{name} {n}" for name, n in languages.most_common()) or "-"
+    features = ", ".join(
+        sorted({" ".join(filter(None, [f.kind, f.purpose, f.vendor])) for f in result.features})
+    )
+    cut = "  (cut off by the deadline)" if result.timed_out else ""
+    return _printable(
+        f"{case_id}: {result.outcome}  pages {len(result.pages)}  languages: {spoken}  "
+        f"features: {features or '-'}  {result.elapsed_s:.1f} s{cut}"
+    )
+
+
+@app.command("snapshot")
+def snapshot_cmd(
+    file: Annotated[
+        Path, typer.Option("--file", exists=True, dir_okay=False, help="Eval cases (YAML)")
+    ] = snapshots.LOCAL / "cases.yaml",
+    out: Annotated[Path, typer.Option("--out", help="Snapshot folder")] = snapshots.LOCAL
+    / "snapshots",
+    only: Annotated[list[str] | None, typer.Option("--only", help="Only these case ids")] = None,
+    force: Annotated[bool, typer.Option("--force", help="Replace existing snapshots")] = False,
+) -> None:
+    """Freeze the crawl of each real eval site, with the limits of a real assessment.
+    Existing snapshots are kept. Exits 1 if a site could not be read."""
+    try:
+        cases = load_cases(file)
+    except (ValidationError, ValueError, yaml.YAMLError) as e:
+        raise _fail(f"Invalid case file {file}:\n{e}") from e
+    if only:
+        unknown = sorted(set(only) - {c.id for c in cases})
+        if unknown:
+            raise _fail(f"Unknown case ids: {unknown}")
+        cases = [c for c in cases if c.id in only]
+    # a synthetic case carries its own pages: there is nothing to crawl
+    cases = [c for c in cases if not c.pages]
+
+    async def take(case: Case) -> bool:
+        try:
+            visitor_url = parse_visitor_url(case.url)
+        except UnsafeUrl as e:
+            typer.echo(f"{case.id}: URL not accepted: {e}")
+            return False
+        async with deps.DEPS.make_visitor_client() as client:
+            result = await crawl_site(
+                visitor_url, client, resolver=deps.DEPS.resolver, delay=deps.DEPS.delay
+            )
+        typer.echo(_snapshot_line(case.id, result))
+        if result.outcome not in snapshots.SNAPSHOT_OUTCOMES:
+            for failure in result.failures:
+                typer.echo(_printable(f"  [failed] {failure.url}: {failure.reason}"))
+            typer.echo("  not saved")
+            return False
+        snapshot = snapshots.from_crawl(case.id, result, datetime.now(UTC))
+        snapshots.save(out, snapshot, force=force)
+        return True
+
+    async def run() -> list[str]:
+        failed = []
+        for case in cases:  # one site at a time
+            if snapshots.path_for(out, case.id).exists() and not force:
+                typer.echo(f"{case.id}: snapshot exists, kept (--force replaces it)")
+            elif not await take(case):
+                failed.append(case.id)
+        return failed
+
+    if failed := asyncio.run(run()):
+        typer.echo(f"\nNot saved: {', '.join(failed)}")
         raise typer.Exit(code=1)
 
 

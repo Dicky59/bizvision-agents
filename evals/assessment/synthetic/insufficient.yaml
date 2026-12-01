@@ -1,0 +1,27 @@
+# Synthetic sites with too little to go on (spec §9): the result must be "not enough
+# information", never an invented report. Invented names.
+
+- id: insufficient-parked-domain
+  url: https://parkkisivu.example
+  industry: other
+  company_size: "1-4"
+  expect: insufficient
+  pages:
+    - url: https://parkkisivu.example/
+      title: parkkisivu.example
+      text: >-
+        Tämä verkkotunnus on varattu. Sivusto ei ole vielä käytössä. Haluatko ostaa tämän
+        verkkotunnuksen? Ota yhteyttä verkkotunnusten välittäjään. Tällä sivulla näkyvät
+        linkit ovat mainoksia, eikä verkkotunnuksen omistaja vastaa niiden sisällöstä.
+
+- id: insufficient-empty-one-pager
+  url: https://tulossa.example
+  industry: construction
+  company_size: "1-4"
+  expect: insufficient
+  pages:
+    - url: https://tulossa.example/
+      title: Tulossa pian
+      text: >-
+        Tervetuloa! Uudet sivumme ovat työn alla ja avautuvat pian. Kiitos kärsivällisyydestä.
+        Palaa myöhemmin uudelleen.
