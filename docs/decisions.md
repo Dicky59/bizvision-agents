@@ -382,6 +382,8 @@ Sonnet used the formal plural in Finnish reports despite a rule asking for the i
 
 ### Consequences
 - The automatic plural check stays. Singular address is detected from pronouns only, so a possessive or a second-person verb can pass it.
+- **Measured 2026-12-01:** 10 Finnish reports on tuning sites, EUR 0.88 in total. No plural or singular address (automatic checks and a read-through), so no repair step. No section named the company more than once. A small sample: the eval runner keeps checking every report.
+- **Side effects seen in the same reports, not yet fixed:** in 4 of 42 descriptions the passive left out who does the new step, so it does not say that AI or automation is involved. One report presented a concern typed into the form as the company's own description of itself, which is false.
 
 ### Open items
 - **Eval coverage.** The first real sites cover accounting, legal, property management and IT only. A passed gate would say nothing about the other industries of spec §9, while the public form accepts any visitor. The owner adds retail, construction and healthcare sites before the first full run.
