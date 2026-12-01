@@ -19,7 +19,14 @@ DEFAULT_JUDGE_MODEL = "claude-sonnet-5-5"
 _TAGS = ("already_has", "report")
 
 
-# Finnish plural address. The report uses the informal singular.
+# Generated Finnish text does not address the reader (third person or passive); only the fixed
+# texts do, in the informal singular. Plural address is the failure seen from the model.
+# Singular address is matched by the pronoun only: the possessive "-si" and the verb ending "-t"
+# end too many ordinary words ("uusi", "vuosi", "talot").
+_SINGULAR_PRONOUNS = re.compile(
+    r"\b(?:sinä|sinu(?:n|t|a|lle|lla|lta|un|ssa|sta|ksi))(?:kin|kaan|han|ko)?\b",
+    re.IGNORECASE,
+)
 _PLURAL_WORDS = re.compile(
     r"\b(?:te|teidän|teidät|teille|teillä|teiltä|teitä|teihin|teistä|teissä|teiksi"
     # Finnish words ending in -tte are, nearly always, verbs in the second person plural
@@ -56,6 +63,11 @@ def plural_address(text: str) -> list[str]:
         if word not in _NNE_EXACT and not word.endswith(_NNE_WORDS):
             found.append(m.group(0))
     return found
+
+
+def singular_address(text: str) -> list[str]:
+    """Singular second-person pronouns. A warning only: finding none proves little."""
+    return [m.group(0) for m in _SINGULAR_PRONOUNS.finditer(text)]
 
 
 def report_prose(report: Report) -> str:

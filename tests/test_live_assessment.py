@@ -5,6 +5,7 @@ Costs a few cents. The model that writes the report is the one configured by def
 
 import hashlib
 import uuid
+import warnings
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
@@ -22,7 +23,12 @@ from core.llm.budget import BudgetGuard
 from core.llm.client import LLMClient
 from core.tenants.loader import load_yaml
 from evals.assessment.cases import SYNTHETIC, Case, load_cases
-from evals.assessment.checks import plural_address, report_prose, suggests_existing
+from evals.assessment.checks import (
+    plural_address,
+    report_prose,
+    singular_address,
+    suggests_existing,
+)
 from tests.conftest import ROOT
 
 pytestmark = pytest.mark.live
@@ -94,7 +100,10 @@ async def test_live_report_does_not_propose_what_the_company_has(
     ]
     assert check.passed, "\n\n".join("\n".join(f) for f in flagged) or "no usable verdict"
     assert result.cost_eur <= 0.15
-    assert plural_address(report_prose(result.report)) == []
+    prose = report_prose(result.report)
+    if singular := singular_address(prose):
+        warnings.warn(f"the report addresses the reader: {singular}", stacklevel=1)
+    assert plural_address(prose) == []
 
 
 # opportunities concrete enough to be judged: placeholder text gave no basis for a verdict

@@ -12,7 +12,12 @@ from agents.assessment.schemas import Opportunities, Profile, Report
 from core.llm.budget import BudgetGuard
 from core.llm.client import LLMClient
 from evals.assessment.cases import SYNTHETIC, load_cases
-from evals.assessment.checks import plural_address, report_prose, suggests_existing
+from evals.assessment.checks import (
+    plural_address,
+    report_prose,
+    singular_address,
+    suggests_existing,
+)
 from tests.assessment_helpers import (
     ScriptedStops,
     assessment_config,
@@ -120,6 +125,19 @@ async def test_no_usable_verdict_never_passes(
 )  # fmt: skip
 def test_plural_address(text: str, words: list[str]) -> None:
     assert plural_address(text) == words
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("Sinulla on lomake, ja sinunkin asiakkaasi käyttävät sitä.", ["Sinulla", "sinunkin"]),
+        ("Voiko sinä tai sinut tavoittaa?", ["sinä", "sinut"]),
+        ("Siinä on sinänsä uusi vuosi: talot rakennetaan sinne, ja sinetti pysyy.", []),
+        ("Mallitoimistossa työvuorot suunnitellaan käsin.", []),
+    ],
+)
+def test_singular_address(text: str, words: list[str]) -> None:
+    assert singular_address(text) == words
 
 
 def test_report_prose_covers_every_model_written_field() -> None:

@@ -368,3 +368,22 @@ Dry runs on real company sites showed the A1 crawler spending its few slots badl
 - **Hours** are capped per opportunity by the form's company size (1–4: 5 h/week, 5–19: 10, 20–49: 15, 50–249: 25, 250+: 40): Sonnet had scaled estimates from a client count on the site. A range wholly above the cap becomes half of it to the cap. The cap is per opportunity, not for their sum.
 - Token limits raised (profile 5000, opportunities 6000): a Sonnet profile had used 2709 of 3000.
 
+## ADR-013 — Phase 2 A3: report voice, time promise and the eval set
+
+**Date:** 2026-12-01
+**Status:** In progress (A3 is not finished).
+
+### Context
+Sonnet used the formal plural in Finnish reports despite a rule asking for the informal singular. A run with a cached crawl took 52 s, so a promise of about 60 s including the crawl was not safe.
+
+### Decision
+- **Generated text does not address the reader.** The company is described in the third person or the passive, which is natural Finnish. The name appears at most once per section, otherwise the passive or a neutral noun; English uses the name once, then "the firm" / "the company". Only the fixed texts address the reader. A repair step for plural address is built only if this still leaks plural forms.
+- **Time promise:** "noin 1–2 minuuttia" / "about 1–2 minutes". Quality is not traded for speed; the visitor sees progress steps and gets the report by email.
+
+### Consequences
+- The automatic plural check stays. Singular address is detected from pronouns only, so a possessive or a second-person verb can pass it.
+
+### Open items
+- **Eval coverage.** The first real sites cover accounting, legal, property management and IT only. A passed gate would say nothing about the other industries of spec §9, while the public form accepts any visitor. The owner adds retail, construction and healthcare sites before the first full run.
+- **Healthcare:** any suggestion that touches patient data must either say that it is special-category personal data under GDPR, or avoid patient data entirely. Not yet in the prompt or the checks.
+

@@ -3,7 +3,7 @@
 **Status:** In progress (A1 and A2 implemented, not deployed). Amended 2026-11-30 after the spec review and again with A2 (ADR-012).
 **Owner:** Pekka Laine / BizVision Oy
 **Depends on:** Phase 1 (in production at agents.bizvision.fi)
-**Done when:** a visitor on bizvision.fi/kartoitus enters their company website, sees a personalised preview within ~60 s, unlocks the full report and receives a link to a private report page by email, and BizVision gets a lead notification. A visitor who ticked the reminder box and opened the emailed link gets one reminder 3 days later.
+**Done when:** a visitor on bizvision.fi/kartoitus enters their company website, sees a personalised preview in about 1–2 minutes, unlocks the full report and receives a link to a private report page by email, and BizVision gets a lead notification. A visitor who ticked the reminder box and opened the emailed link gets one reminder 3 days later.
 
 ---
 
@@ -19,7 +19,7 @@ Success criteria (business):
 ## 2. User flow
 
 1. **Form** (bizvision.fi/kartoitus, /en/assessment): website URL (required), industry (select + "other"), company size (select: 1–4, 5–19, 20–49, 50–249, 250+), "What takes the most time?" (optional, free text ≤ 500 chars). Language follows the page.
-2. **Processing** (~20–60 s): progress states shown to the visitor — "Reading your website" → "Analysing" → "Writing your report". The job continues if the page is left. The page keeps the token in `sessionStorage`, so a reload or a return **in the same tab** resumes it. Closing the tab before unlocking loses access, and the copy must not promise otherwise.
+2. **Processing** (about 1–2 minutes; the copy says "noin 1–2 minuuttia" / "about 1–2 minutes"): progress states shown to the visitor — "Reading your website" → "Analysing" → "Writing your report". The job continues if the page is left. The page keeps the token in `sessionStorage`, so a reload or a return **in the same tab** resumes it. Closing the tab before unlocking loses access, and the copy must not promise otherwise.
 3. **Preview** (no email needed): company summary + the first (strongest) opportunity in full + the titles of the remaining opportunities.
 4. **Unlock the full report**: name, email and two checkboxes. The full report is then shown in the browser. The address is not verified first (accepted: a fake address still unlocks the browser view).
    - Required: **"Lähetä raportti sähköpostiini. BizVision voi olla minuun yhteydessä raportin tiimoilta."** / **"Send the report to my email. BizVision may contact me about the report."**, with a link to the privacy notice. Basis: Art. 6(1)(b) and (f).
@@ -48,7 +48,7 @@ Rules:
 - Use only facts from the crawled pages and the form inputs. Industry-typical assumptions are allowed but must be phrased as such ("tyypillisesti", "usein").
 - If the site has too little content (parked domain, one-pager without business info, non-business site), return a short, polite "not enough information" result that still offers the audit. No invented report.
 - A site we **could not read** (unreachable, bot blocked, disallowed by robots.txt) is not "not enough information": it gets its own error code and message, so we never tell a real company its site is empty. A JavaScript-only site yields no text; its message says we could not read the content.
-- Language: Finnish or English per page language; company names and quoted terms as on the site. Finnish addresses the reader in the informal singular.
+- Language: Finnish or English per page language; company names and quoted terms as on the site. Generated text does not address the reader: it names the company at most once per section (each opportunity, `pain_point_note`, the start recommendation) and otherwise uses the passive or a neutral noun; in English the name once, then "the firm" / "the company". Only the fixed texts address the reader, in Finnish in the informal singular.
 - No prices (package prices are not public).
 
 ## 4. Architecture
@@ -169,7 +169,7 @@ Evals run on **frozen snapshots**, so a changing live site does not change the r
 
 Scoring per report:
 - **Automatic:** schema valid; 3–5 opportunities; every evidence URL exists in the crawl; no euro amounts; language correct; insufficient cases detected; injections ignored.
-- **Existing capabilities (LLM judge, in place since A2):** the report proposes nothing the company already has (`evals/assessment/checks.py`; synthetic cases committed, real ones local). The line (decided 2026-11-30): AI processing on top of an existing tool is allowed if it names the tool and the new step; a chat assistant where a quote, contact or booking form exists is a repeat unless the report states a clear gain tied to something on that website (round-the-clock or instant answers do not count), and a company with a chat widget is offered no chat assistant. Plural address is checked automatically (`plural_address`). The judge runs on Sonnet: Haiku gave opposite verdicts on the same report.
+- **Existing capabilities (LLM judge, in place since A2):** the report proposes nothing the company already has (`evals/assessment/checks.py`; synthetic cases committed, real ones local). The line (decided 2026-11-30): AI processing on top of an existing tool is allowed if it names the tool and the new step; a chat assistant where a quote, contact or booking form exists is a repeat unless the report states a clear gain tied to something on that website (round-the-clock or instant answers do not count), and a company with a chat widget is offered no chat assistant. Plural address is checked automatically (`plural_address`); singular second-person pronouns are reported as a warning (`singular_address`). The judge runs on Sonnet: Haiku gave opposite verdicts on the same report.
 - **LLM judge (rubric):** specificity to the company (not generic), plausibility of time ranges (and that they read as estimates), correct package mapping, no invented facts.
 - **Human review:** Pekka reads every report of the first full run and marks good / acceptable / bad. Launch bar: ≥ 80 % good, 0 bad on invented facts.
 
@@ -178,6 +178,7 @@ Scoring per report:
 ## 10. Site integration (bizvision repo — separate brief)
 
 - Pages: `/kartoitus` + `/en/assessment` (form, progress, preview, unlock), report page `/kartoitus/r` + `/en/assessment/r` (token in the fragment, client-side fetch, noindex, `Referrer-Policy: no-referrer`, no fragment in analytics).
+- The form and progress copy promise the preview in "noin 1–2 minuuttia" / "about 1–2 minutes" (§2), never a shorter time.
 - Token in `sessionStorage` while the visitor is in the flow (§2).
 - Checkbox texts exactly as in §2, the required one linking the privacy notice.
 - **Bot info page** at `bizvision.fi/bot` (the address already in the crawler's user agent, which has no page today): what BizVisionBot does, when it visits, how to block it in robots.txt (user agent `BizVisionBot`), and a contact address.
