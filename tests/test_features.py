@@ -443,3 +443,8 @@ def test_a_script_that_keeps_bots_out_is_not_a_chat() -> None:
     assert weak('<script src="https://x.vendor.test/antibot/guard.js"></script>') == [
         ("script", "x.vendor.test")
     ]
+
+
+def test_an_interactive_video_widget_is_neither_a_chat_nor_listed_for_review() -> None:
+    html = '<script type="module" src="https://videobot.com/embed/videobot.mjs"></script>'
+    assert weak(html) == [] and found(html) == []

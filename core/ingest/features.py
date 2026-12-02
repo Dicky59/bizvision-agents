@@ -92,7 +92,8 @@ _BOT = re.compile(r"(?<![a-z])(?!robot)[a-z]*bot(?![a-z])")
 _ANTI_BOT = re.compile(r"detect|protect|block|spam|captcha|shield|guard|firewall|antibot")
 UNKNOWN_VENDOR = "unrecognised vendor"
 # Hosts that load analytics, consent tools, fonts, maps, video, payments or libraries. A script
-# from one of them says nothing about chat, so it is neither flagged nor listed.
+# from one of them says nothing about chat, so it is neither flagged nor listed. VideoBot is an
+# interactive video widget, not a chat, although its name ends in "bot".
 _OTHER_SERVICES: tuple[str, ...] = (
     "google.com", "googletagmanager.com", "google-analytics.com", "googleapis.com",
     "gstatic.com", "doubleclick.net", "googlesyndication.com", "googleadservices.com",
@@ -106,7 +107,7 @@ _OTHER_SERVICES: tuple[str, ...] = (
     "hs-scripts.com", "hs-analytics.net", "hsforms.net", "stripe.com", "paypal.com",
     "klarna.com", "mailchimp.com", "list-manage.com", "chimpstatic.com", "apple.com",
     "microsoft.com", "office.com", "sentry.io", "trustpilot.com", "addthis.com",
-    "piwik.pro", "cookieyes.com", "cdn-cookieyes.com", "hsappstatic.net",
+    "piwik.pro", "cookieyes.com", "cdn-cookieyes.com", "hsappstatic.net", "videobot.com",
 )  # fmt: skip
 # a script that the page's own code creates, and the address it is given: `x.src = 'https://..'`,
 # `x.src += ..` is not matched on purpose (it only continues an address), `{src: '//..'}` is
