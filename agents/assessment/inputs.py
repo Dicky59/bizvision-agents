@@ -118,10 +118,16 @@ def json_block(tag: str, value: object) -> str:
 
 
 def features_block(features: Sequence[DetectedFeature]) -> str:
-    """What code found in the raw HTML. Fixed values and crawled addresses only."""
+    """What code found in the raw HTML. Fixed values and crawled addresses only. Weaker signals
+    (a possible chat, an unrecognised script) are not passed on: what the model should make of
+    them is a prompt decision that has not been taken."""
     return json_block(
         "detected_features",
-        [{k: v for k, v in asdict(f).items() if v is not None} for f in features],
+        [
+            {k: v for k, v in asdict(f).items() if v is not None and k != "certainty"}
+            for f in features
+            if f.certainty == "detected"
+        ],
     )
 
 

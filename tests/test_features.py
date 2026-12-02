@@ -9,9 +9,22 @@ PAGE = "https://firma.test/sivu"
 
 
 def found(body: str, url: str = PAGE, title: str = "Sivu") -> list[tuple[str, str]]:
-    """(kind, purpose or vendor) of everything detected."""
+    """(kind, purpose or vendor) of everything detected. Weaker signals have `weak()`."""
+    return [
+        (f.kind, f.purpose or f.vendor or "")
+        for f in everything(body, url, title)
+        if f.certainty == "detected"
+    ]
+
+
+def everything(body: str, url: str = PAGE, title: str = "Sivu") -> tuple[DetectedFeature, ...]:
     tree = lxml_html.fromstring(f"<html><head></head><body>{body}</body></html>")
-    return [(f.kind, f.purpose or f.vendor or "") for f in detect(tree, url, title)]
+    return detect(tree, url, title)
+
+
+def weak(body: str, url: str = PAGE) -> list[tuple[str, str]]:
+    """(kind, host) of the possible chats, tools and unrecognised scripts."""
+    return [(f.kind, f.vendor or "") for f in everything(body, url) if f.certainty == "possible"]
 
 
 @pytest.mark.parametrize(
@@ -266,3 +279,127 @@ def test_descriptions_carry_no_site_text() -> None:
     assert describe(DetectedFeature("chat", PAGE, vendor="Giosg")) == (
         "A chat widget on the website (Giosg)"
     )
+
+
+# ------------------------------------------------ weaker signals: not a list of vendors
+
+LOADER = (
+    "<script>(function() { var sc = document.createElement('script'); sc.async = true;"
+    " sc.src = 'https://chat.vendor.test'; sc.src += '/code/firma/abc';"
+    " document.head.appendChild(sc); })();</script>"
+)
+
+
+def test_a_vendor_found_on_a_live_site_is_listed() -> None:
+    inline = "<script>sc.src = 'https://zefzhat-eu.appspot.com'; sc.src += '/code/x/y';</script>"
+    assert found(inline) == [("chat", "Zefzhat")] and weak(inline) == []
+
+
+def test_a_script_that_the_page_injects_from_an_unlisted_host_is_a_possible_chat() -> None:
+    assert weak(LOADER) == [("chat", "chat.vendor.test")]
+    assert found(LOADER) == []  # not a claim that the company has one
+    (feature,) = everything(LOADER)
+    assert feature.certainty == "possible" and describe(feature) is None
+
+
+def test_the_injected_host_need_not_name_a_chat() -> None:
+    assert weak(LOADER.replace("chat.vendor", "zefzhat-eu.vendor")) == [
+        ("chat", "zefzhat-eu.vendor.test")
+    ]
+
+
+def test_a_plain_script_is_a_possible_chat_only_if_its_address_says_so() -> None:
+    assert weak('<script src="https://livechat.vendor.test/w.js"></script>') == [
+        ("chat", "livechat.vendor.test")
+    ]
+    assert weak('<script src="https://widgets.vendor.test/w.js"></script>') == [
+        ("script", "widgets.vendor.test")
+    ]
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        # analytics and tag managers inject scripts too
+        "<script>var j = d.createElement('script'); j.src = 'https://www.googletagmanager.com/gtm.js';"
+        "</script>",
+        '<script src="https://static.hotjar.com/c/hotjar-1.js"></script>',
+        '<script src="/assets/app.js"></script>',  # the site's own
+        '<script src="https://cdn.firma.test/app.js"></script>',  # its own subdomain
+        "<script>var j = document.createElement('script'); j.src = '/local.js';</script>",
+        # a known chat vendor is a detected chat, not a possible one
+        "<script>var s = document.createElement('script'); s.src = 'https://code.tidio.co/x.js';"
+        "</script>",
+    ],
+)
+def test_known_services_and_own_scripts_are_not_flagged(html: str) -> None:
+    assert weak(html) == []
+
+
+def test_a_possible_chat_gives_way_to_a_detected_one() -> None:
+    both = LOADER + '<script src="https://code.tidio.co/x.js"></script>'
+    assert found(both) == [("chat", "Tidio")] and weak(both) == []
+    on_other_page = detect(lxml_html.fromstring(f"<body>{LOADER}</body>"), PAGE, "Sivu")
+    elsewhere = detect(
+        lxml_html.fromstring('<body><script src="//code.tidio.co/x.js"></script></body>'),
+        PAGE + "2",
+        "Sivu",
+    )
+    assert [(f.vendor, f.certainty) for f in merge([*on_other_page, *elsewhere])] == [
+        ("Tidio", "detected")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("href", "host"),
+    [
+        ("https://app.homerun.test/login", "app.homerun.test"),
+        ("https://app.vendor.test/", "app.vendor.test"),
+        ("https://portal.vendor.test/kirjaudu", "portal.vendor.test"),
+        ("//work.vendor.test/signin?next=/", "work.vendor.test"),
+    ],
+)
+def test_a_link_to_another_companys_app_login_is_a_possible_tool(href: str, host: str) -> None:
+    html = f'<footer><a href="{href}">Kirjaudu</a></footer>'
+    assert weak(html) == [("tool", host)] and found(html) == []
+    assert describe(everything(html)[0]) is None
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "/kirjaudu",  # the site's own login
+        "https://app.firma.test/login",  # its own subdomain
+        "https://www.facebook.com/login",
+        "https://www.vendor.test/blog/login-tips",
+        "https://www.vendor.test/",
+        "mailto:app.login@vendor.test",
+        "tel:+358401234567",
+    ],
+)
+def test_other_links_are_not_tools(href: str) -> None:
+    assert weak(f'<a href="{href}">x</a>') == []
+
+
+def test_unrecognised_script_hosts_are_listed_for_the_owner_but_never_described() -> None:
+    html = '<script src="https://a.vendor.test/x.js"></script><script src="/own.js"></script>'
+    (feature,) = everything(html)
+    assert (feature.kind, feature.vendor) == ("script", "a.vendor.test")
+    assert describe(feature) is None
+
+
+def test_an_address_written_in_such_a_script_is_not_one_it_loads() -> None:
+    inline = (
+        "<script>var s = document.createElement('script'); s.src = '/own.js';"
+        " var credit = 'https://www.vendor.test/powered-by'; var l = {href: '//other.test/x'};"
+        "</script>"
+    )
+    assert weak(inline) == []
+
+
+def test_an_address_given_as_a_property_is_one_it_loads() -> None:
+    inline = (
+        "<script>var s = document.createElement('script');"
+        " s.setup({src: '//w.vendor.test/a.js'});</script>"
+    )
+    assert weak(inline) == [("chat", "w.vendor.test")]

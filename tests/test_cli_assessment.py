@@ -277,3 +277,32 @@ def test_evals_print_an_estimate_write_the_run_and_keep_it(
     assert (tmp_path / "runs" / "one" / "review.yaml").exists()
     again = runner.invoke(app, args)
     assert again.exit_code == 1 and "exists" in again.output and len(provider.calls) == 1
+
+
+def test_the_snapshot_line_marks_possible_signals_and_lists_script_hosts() -> None:
+    from cli.assessment import _snapshot_line
+    from core.ingest.features import DetectedFeature
+    from core.ingest.site_crawl import SiteCrawl
+
+    crawl = SiteCrawl(
+        url="https://a.test/",
+        cache_key="k",
+        domain="a.test",
+        outcome="ok",
+        pages=[],
+        failures=[],
+        timed_out=False,
+        elapsed_s=1.0,
+        features=[
+            DetectedFeature(
+                "chat", "https://a.test/", vendor="c.vendor.test", certainty="possible"
+            ),
+            DetectedFeature(
+                "script", "https://a.test/", vendor="s.vendor.test", certainty="possible"
+            ),
+        ],
+    )
+    line = _snapshot_line("a", crawl)
+    first = line.splitlines()[0]
+    assert "chat c.vendor.test [possible]" in first and "s.vendor.test" not in first
+    assert line.endswith("unrecognised third-party scripts: s.vendor.test")

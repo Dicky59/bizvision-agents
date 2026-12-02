@@ -60,10 +60,15 @@ def _report(result: SiteCrawl) -> None:
         typer.echo(f"  {_printable(preview(page.text))}")
     typer.echo("\nDetected in the HTML (finding nothing proves nothing):")
     for f in result.features:
+        if f.kind == "script":
+            continue  # listed below: for the owner only
         what = " ".join(filter(None, [f.kind, f.purpose, f.vendor and f"({f.vendor})"]))
-        typer.echo(f"  {what}  <{_printable(f.page_url)}>")
-    if not result.features:
+        possible = "  [possible, unrecognised]" if f.certainty == "possible" else ""
+        typer.echo(f"  {what}{possible}  <{_printable(f.page_url)}>")
+    if not any(f.kind != "script" for f in result.features):
         typer.echo("  (nothing)")
+    if hosts := _script_hosts(result):
+        typer.echo(f"\nOther third-party script hosts (for you to look at): {hosts}")
     for url, reason in result.skipped:
         typer.echo(f"\n[skipped: {reason}] {_printable(url)}")
     for failure in result.failures:
@@ -106,17 +111,32 @@ def crawl_cmd(
         raise typer.Exit(code=1)
 
 
+def _script_hosts(result: SiteCrawl) -> str:
+    return ", ".join(sorted({f.vendor for f in result.features if f.kind == "script" and f.vendor}))
+
+
 def _snapshot_line(case_id: str, result: SiteCrawl) -> str:
     languages = Counter(page.language or "?" for page in result.pages)
     spoken = ", ".join(f"{name} {n}" for name, n in languages.most_common()) or "-"
     features = ", ".join(
-        sorted({" ".join(filter(None, [f.kind, f.purpose, f.vendor])) for f in result.features})
+        sorted(
+            {
+                " ".join(filter(None, [f.kind, f.purpose, f.vendor]))
+                + (" [possible]" if f.certainty == "possible" else "")
+                for f in result.features
+                if f.kind != "script"
+            }
+        )
     )
     cut = "  (cut off by the deadline)" if result.timed_out else ""
-    return _printable(
+    line = (
         f"{case_id}: {result.outcome}  pages {len(result.pages)}  languages: {spoken}  "
         f"features: {features or '-'}  {result.elapsed_s:.1f} s{cut}"
     )
+    line = _printable(line)
+    if hosts := _script_hosts(result):
+        line += "\n" + _printable(f"  unrecognised third-party scripts: {hosts}")
+    return line
 
 
 @app.command("snapshot")

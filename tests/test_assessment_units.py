@@ -242,3 +242,17 @@ def test_prompts_render_and_name_the_language() -> None:
         text = inputs.render(name, **values)
         assert "Finnish" in text and "{language_name}" not in text
         assert "{company_size}" not in text and "{max_hours}" not in text
+
+
+def test_weaker_signals_never_reach_the_models_and_a_detected_feature_looks_as_before() -> None:
+    features = [
+        DetectedFeature("chat", "https://x.test/", vendor="Giosg"),
+        DetectedFeature("chat", "https://x.test/", vendor="a.vendor.test", certainty="possible"),
+        DetectedFeature("tool", "https://x.test/", vendor="app.vendor.test", certainty="possible"),
+        DetectedFeature("script", "https://x.test/", vendor="b.vendor.test", certainty="possible"),
+    ]
+    block = inputs.features_block(features)
+    assert "Giosg" in block and "vendor.test" not in block and "certainty" not in block
+    assert [c["what"] for c in inputs.detected_capabilities(features)] == [
+        "A chat widget on the website (Giosg)"
+    ]

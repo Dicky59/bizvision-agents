@@ -8,8 +8,19 @@ the HTML. **Finding nothing proves nothing.** HubSpot's general script (`hs-scri
 chat only if the account has it, so it is not counted as chat.
 
 Vendor addresses checked against vendor docs or live deployments on 2026-11-30, except
-Varaa.com, for which no documentation was found: it is matched by its domain alone. Oiva and
-RevDash were added from live sites that the first list missed.
+Varaa.com, for which no documentation was found: it is matched by its domain alone. Oiva,
+RevDash and Zefzhat were added from live sites that the list missed.
+
+A list of vendors always lags behind, so there are two weaker signals next to it, both marked
+`certainty="possible"` and never counted as something the company has (`describe` gives None):
+
+- an unlisted third-party script that the page's own code injects (`createElement('script')`), or
+  one whose address names a chat: "possible chat, unrecognised";
+- a link to a third-party app's login page (`app.<vendor>/...`, `/login`): "possible tool".
+
+Every other third-party script host that is not a known analytics, consent or CDN service is
+listed (kind `script`) so that the owner can look at it. These entries are for people only: they
+never reach a prompt.
 """
 
 import copy
@@ -21,7 +32,9 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 from lxml import html as lxml_html
 
-Kind = Literal["form", "chat", "booking"]
+Kind = Literal["form", "chat", "booking", "tool", "script"]
+# "possible": a weaker signal than a listed vendor. Never a claim that the company has it.
+Certainty = Literal["detected", "possible"]
 Purpose = Literal["quote", "booking", "contact", "unknown"]
 
 
@@ -33,7 +46,8 @@ class DetectedFeature:
     kind: Kind
     page_url: str
     purpose: Purpose | None = None
-    vendor: str | None = None
+    vendor: str | None = None  # for a possible chat, tool or script: the host
+    certainty: Certainty = "detected"
 
 
 # (vendor, host, path prefix) of a script or iframe. A host also matches its subdomains.
@@ -51,6 +65,7 @@ _CHAT: tuple[tuple[str, str, str], ...] = (
     ("Drift", "js.driftt.com", ""),
     ("Oiva", "app.oivasolutions.ai", ""),
     ("RevDash", "mf.revdot.ai", "/bot"),
+    ("Zefzhat", "zefzhat-eu.appspot.com", ""),
 )
 # loader addresses as they appear inside inline snippets; specific enough not to be a mention
 _CHAT_SNIPPETS: tuple[tuple[str, str], ...] = (
@@ -63,10 +78,36 @@ _CHAT_SNIPPETS: tuple[tuple[str, str], ...] = (
     ("LiveChat", "cdn.livechatinc.com/tracking.js"),
     ("Crisp", "client.crisp.chat/l.js"),
     ("Drift", "js.driftt.com/"),
+    ("Zefzhat", "zefzhat-eu.appspot.com"),
 )
 # for vendors not listed: a frame from elsewhere that calls itself a chat
 _CHAT_FRAME = re.compile(r"(?<![a-z])(?:live[\s_-]?)?chat(?:bot)?(?![a-z])")
 UNKNOWN_VENDOR = "unrecognised vendor"
+# Hosts that load analytics, consent tools, fonts, maps, video, payments or libraries. A script
+# from one of them says nothing about chat, so it is neither flagged nor listed.
+_OTHER_SERVICES: tuple[str, ...] = (
+    "google.com", "googletagmanager.com", "google-analytics.com", "googleapis.com",
+    "gstatic.com", "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+    "youtube.com", "youtube-nocookie.com", "youtu.be", "ytimg.com", "recaptcha.net",
+    "facebook.com", "facebook.net", "fbcdn.net", "instagram.com", "linkedin.com", "licdn.com",
+    "twitter.com", "x.com", "tiktok.com", "pinterest.com", "vimeo.com", "vimeocdn.com",
+    "hotjar.com", "clarity.ms", "cookiebot.com", "cookieinformation.com", "onetrust.com",
+    "cookielaw.org", "usercentrics.eu", "jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com",
+    "cloudflare.com", "jquery.com", "bootstrapcdn.com", "fontawesome.com", "typekit.net",
+    "wp.com", "wordpress.org", "w.org", "gravatar.com", "schema.org", "w3.org", "adnxs.com",
+    "hs-scripts.com", "hs-analytics.net", "hsforms.net", "stripe.com", "paypal.com",
+    "klarna.com", "mailchimp.com", "list-manage.com", "chimpstatic.com", "apple.com",
+    "microsoft.com", "office.com", "sentry.io", "trustpilot.com", "addthis.com",
+    "piwik.pro", "cookieyes.com", "cdn-cookieyes.com", "hsappstatic.net",
+)  # fmt: skip
+# a script that the page's own code creates, and the address it is given: `x.src = 'https://..'`,
+# `x.src += ..` is not matched on purpose (it only continues an address), `{src: '//..'}` is
+_CREATES_SCRIPT = re.compile(r"""createElement\(\s*['"]script['"]\s*\)""")
+_ASSIGNED_SRC = re.compile(
+    r"""(?:\.src|\bsrc['"]?)\s*[=:]\s*['"](?:https?:)?//([a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,})""",
+    re.I,
+)
+_LOGIN_PATH = re.compile(r"(?:^|/)(?:log-?in|sign-?in|kirjaudu(?:-sisaan)?)(?:/|$|\.)", re.I)
 _BOOKING: tuple[tuple[str, str], ...] = (
     ("Calendly", "calendly.com"),
     ("Cal.com", "cal.com"),
@@ -149,6 +190,38 @@ def _unlisted_chat_frame(base: str, frame: lxml_html.HtmlElement) -> bool:
     if split is None or not split[0] or _host_matches(split[0], own):
         return False
     return bool(_CHAT_FRAME.search(_words(frame.get("title"), frame.get("id"))))
+
+
+def _own_root(url: str) -> str:
+    """The site's own domain, crudely: the last two labels. A second-level suffix such as
+    co.uk makes this too wide, which can only hide a hit, never invent one."""
+    return ".".join((urlsplit(url).hostname or "").lower().split(".")[-2:])
+
+
+def _third_party(base: str, host: str) -> bool:
+    return bool(host) and not _host_matches(host, _own_root(base))
+
+
+def _is_known(base: str, host: str) -> bool:
+    """A host that has its own entry (a chat, booking or form vendor) or is a plain service."""
+    address = f"https://{host}/"
+    return (
+        any(_host_matches(host, h) for h in _OTHER_SERVICES)
+        or _service(base, address, _CHAT) is not None
+        or _booking(base, address, is_link=False) is not None
+        or _service(base, address, _FORM_SERVICES) is not None
+    )
+
+
+def _login_host(base: str, address: str) -> str | None:
+    """The host of a link to another company's app login: `app.<vendor>/...` or a /login path."""
+    split = _split(base, address)
+    if split is None or not urlsplit(urljoin(base, address.strip())).scheme.startswith("http"):
+        return None
+    host, path = split
+    if not _third_party(base, host) or _is_known(base, host):
+        return None
+    return host if host.startswith("app.") or _LOGIN_PATH.search(path) else None
 
 
 def _booking(base: str, address: str, *, is_link: bool) -> str | None:
@@ -282,14 +355,29 @@ def detect(tree: lxml_html.HtmlElement, page_url: str, title: str) -> tuple[Dete
     # a form service says that there is a form; only the page can say what it is for
     page_purpose: Purpose = _purpose("", page, has_message=False) or "unknown"
 
-    def add(kind: Kind, *, purpose: Purpose | None = None, vendor: str | None = None) -> None:
-        found.add(DetectedFeature(kind, page_url, purpose, vendor))
+    def add(
+        kind: Kind,
+        *,
+        purpose: Purpose | None = None,
+        vendor: str | None = None,
+        certainty: Certainty = "detected",
+    ) -> None:
+        found.add(DetectedFeature(kind, page_url, purpose, vendor, certainty))
+
+    unlisted_hosts: dict[str, bool] = {}  # host -> it is a chat as far as the page shows
 
     for element in tree.xpath("//script|//iframe"):
         # data-src: consent tools hold a script back under this name until it is accepted
         for address in (element.get("src"), element.get("data-src")):
             if not address:
                 continue
+            if element.tag == "script" and (split := _split(page_url, address)):
+                host, path = split
+                if _third_party(page_url, host) and not _is_known(page_url, host):
+                    named = _words(host, path, element.get("id"), element.get("class"))
+                    unlisted_hosts[host] = unlisted_hosts.get(host, False) or bool(
+                        _CHAT_FRAME.search(named)
+                    )
             if vendor := _service(page_url, address, _CHAT):
                 add("chat", vendor=vendor)
             if vendor := _booking(page_url, address, is_link=False):
@@ -298,6 +386,10 @@ def detect(tree: lxml_html.HtmlElement, page_url: str, title: str) -> tuple[Dete
                 add("form", purpose=page_purpose, vendor=vendor)
         if element.tag == "script" and "json" not in (element.get("type") or "").lower():
             code = element.text or ""
+            if _CREATES_SCRIPT.search(code):
+                for host in {h.lower() for h in _ASSIGNED_SRC.findall(code)}:
+                    if _third_party(page_url, host) and not _is_known(page_url, host):
+                        unlisted_hosts[host] = True  # injected by the page's own code
             for vendor, snippet in _CHAT_SNIPPETS:
                 if snippet in code:
                     add("chat", vendor=vendor)
@@ -307,7 +399,15 @@ def detect(tree: lxml_html.HtmlElement, page_url: str, title: str) -> tuple[Dete
     if not any(f.kind == "chat" for f in found):
         if any(_unlisted_chat_frame(page_url, frame) for frame in tree.xpath("//iframe")):
             add("chat", vendor=UNKNOWN_VENDOR)
+    has_chat = any(f.kind == "chat" for f in found)
+    for host, may_be_chat in unlisted_hosts.items():
+        if may_be_chat and not has_chat:
+            add("chat", vendor=host, certainty="possible")
+        elif not may_be_chat:
+            add("script", vendor=host, certainty="possible")
     for address in tree.xpath("//a/@href"):
+        if host := _login_host(page_url, address):
+            add("tool", vendor=host, certainty="possible")
         if vendor := _booking(page_url, address, is_link=True):
             add("booking", vendor=vendor)
         vendor = _service(page_url, address, _FORM_SERVICES)
@@ -329,7 +429,11 @@ def merge(features: Iterable[DetectedFeature]) -> list[DetectedFeature]:
     kept: dict[tuple[str, str | None, str | None], DetectedFeature] = {}
     for f in sorted(features, key=_order):
         kept.setdefault((f.kind, f.purpose, f.vendor), f)
-    return list(kept.values())
+    merged = list(kept.values())
+    if any(f.kind == "chat" and f.certainty == "detected" for f in merged):
+        # another page has the chat that this one shows only as an unknown script
+        merged = [f for f in merged if not (f.kind == "chat" and f.certainty == "possible")]
+    return merged
 
 
 _PURPOSE_TEXT: dict[str, str] = {
@@ -341,7 +445,9 @@ _PURPOSE_TEXT: dict[str, str] = {
 
 def describe(feature: DetectedFeature) -> str | None:
     """One line for a "the company already has this" list. None for a form whose purpose is
-    unknown: it says too little to rule anything out."""
+    unknown (it says too little to rule anything out) and for every weaker signal."""
+    if feature.certainty != "detected" or feature.kind in ("tool", "script"):
+        return None
     if feature.kind == "chat":
         return f"A chat widget on the website ({feature.vendor})"
     if feature.kind == "booking":
