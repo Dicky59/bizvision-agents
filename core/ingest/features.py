@@ -85,9 +85,10 @@ _CHAT_SNIPPETS: tuple[tuple[str, str], ...] = (
 )
 # for vendors not listed: a frame from elsewhere that calls itself a chat
 _CHAT_FRAME = re.compile(r"(?<![a-z])(?:live[\s_-]?)?chat(?:bot)?(?![a-z])")
-# a word that is or ends in "bot" (chatbot, videobot, bot): the name of a conversational widget.
-# Not robot, which is a word of its own, and not bots or both, which do not end in it.
-_BOT = re.compile(r"(?<![a-z])(?!robot)[a-z]*bot(?![a-z])")
+# the word "bot" on its own, or "chatbot": the name of a conversational widget. Other words that
+# end in bot are not (a videobot is an interactive video, a robot a machine); the first version
+# accepted them and gave a false hit.
+_BOT = re.compile(r"(?<![a-z])(?:chat)?bot(?![a-z])")
 # ... unless the name is about keeping bots out: anti-spam and bot-detection scripts
 _ANTI_BOT = re.compile(r"detect|protect|block|spam|captcha|shield|guard|firewall|antibot")
 UNKNOWN_VENDOR = "unrecognised vendor"

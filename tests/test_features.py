@@ -409,9 +409,9 @@ def test_an_address_given_as_a_property_is_one_it_loads() -> None:
 @pytest.mark.parametrize(
     "address",
     [
-        "https://videobot.vendor.test/embed/x.mjs",
         "https://widgets.vendor.test/bot/loader.js",
-        "https://widgets.vendor.test/salesbot.js",
+        "https://widgets.vendor.test/chatbot.js",
+        "https://chatbot.vendor.test/w.js",
         "https://bot.vendor.test/w.js",
     ],
 )
@@ -425,6 +425,8 @@ def test_a_script_whose_address_names_a_bot_is_a_possible_chat(address: str) -> 
     "address",
     [
         "https://robot.vendor.test/w.js",  # a word of its own
+        "https://videobot.vendor.test/embed/x.mjs",  # other words that end in bot
+        "https://widgets.vendor.test/salesbot.js",
         "https://widgets.vendor.test/both.js",
         "https://bottom.vendor.test/w.js",
         "https://widgets.vendor.test/robots.js",
