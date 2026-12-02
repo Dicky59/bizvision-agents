@@ -43,12 +43,15 @@ Weakness = Literal[
 ]
 
 
-class Invented(BaseModel):
+Mark = Literal["invented_fact", "unsupported_claim", "supported"]
+
+
+class Claim(BaseModel):
     field: str
     sentence: str
     why: str
     # after the reason: asked for no verdict, the judge listed sentences it found support for
-    counts: bool
+    mark: Mark
 
 
 class Finding(BaseModel):
@@ -60,14 +63,20 @@ class Finding(BaseModel):
 class Rubric(BaseModel):
     """Findings first, then the reasoning, then the rating: the verdict follows from them."""
 
-    invented_facts: list[Invented]
+    claims: list[Claim]
     weaknesses: list[Finding]
     reasoning: str
     rating: Rating
 
     @property
-    def invented_fact(self) -> bool:
-        return bool(self.invented_facts)
+    def invented_facts(self) -> list[Claim]:
+        """Tools, services, channels or numbers the company has or uses, without basis. Gate: 0."""
+        return [c for c in self.claims if c.mark == "invented_fact"]
+
+    @property
+    def unsupported_claims(self) -> list[Claim]:
+        """Assumed frequency, volume or manual effort. Counted per run, lowers the rating."""
+        return [c for c in self.claims if c.mark == "unsupported_claim"]
 
 
 def rates(ratings: Sequence[str]) -> str:
@@ -149,6 +158,6 @@ async def judge_report(
         if len(rubric.reasoning.split()) < MIN_REASONING_WORDS:
             log.warning("rubric verdict rejected: no real reasoning")
             continue
-        counted = [i for i in rubric.invented_facts if i.counts]
-        return rubric.model_copy(update={"invented_facts": counted})
+        marked = [c for c in rubric.claims if c.mark != "supported"]
+        return rubric.model_copy(update={"claims": marked})
     return None

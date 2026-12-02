@@ -33,8 +33,9 @@ def a_case() -> Case:
 def rubric_json(rating: str = "good", *sentences: str) -> str:
     return json.dumps(
         {
-            "invented_facts": [
-                {"field": "#1 why", "sentence": s, "why": "x", "counts": True} for s in sentences
+            "claims": [
+                {"field": "#1 why", "sentence": s, "why": "x", "mark": "invented_fact"}
+                for s in sentences
             ],
             "weaknesses": [],
             "reasoning": "One two three four five six seven eight.",
@@ -90,6 +91,8 @@ def test_comparison_lists_disagreements_and_missed_sentences() -> None:
     )
     assert "same rating 0/1" in text
     assert "invented_fact: owner **no**, judge **yes**" in text
+    assert "unsupported_claim: owner" not in text  # not marked by the owner: not compared
+    assert not calibration.caught("Mail is sorted by hand", judged, "unsupported_claim")
     assert "**MISSED**: k: Missed one." in text
 
 
@@ -103,7 +106,7 @@ async def test_findings_the_judge_found_support_for_are_dropped(
     sessionmaker: SM, tenant_id: uuid.UUID
 ) -> None:
     data = json.loads(rubric_json("good", "Kept.", "Dropped."))
-    data["invented_facts"][1]["counts"] = False
+    data["claims"][1]["mark"] = "supported"
     llm = LLMClient(ScriptedStops(json.dumps(data)), sessionmaker, BudgetGuard(sessionmaker), 0.92)
     case = a_case()
     got = await judge_report(llm, tenant_id, case, sample_report(), case.site_pages(), [])

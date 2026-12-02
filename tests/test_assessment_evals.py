@@ -68,6 +68,7 @@ def verdict(*repeats: bool) -> str:
                     "touches_number": 1 if r or n == 3 else 0,
                     "repeats_existing": r,
                     "already_has_number": 1 if r else 0,
+                    "unfounded_chat": False,
                 }
                 for n, r in enumerate(repeats, 1)
             ]
@@ -146,3 +147,13 @@ def test_singular_address(text: str, words: list[str]) -> None:
 def test_report_prose_covers_every_model_written_field() -> None:
     report = sample_report().model_copy(update={"pain_point_note": "Teillä."})
     assert plural_address(report_prose(report)) == ["Teillä"]
+
+
+async def test_an_unfounded_chat_fails_without_repeating_anything(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    data = json.loads(verdict(False, False, False))
+    data["judgements"][1]["unfounded_chat"] = True
+    check, _ = await judge(sessionmaker, tenant_id, json.dumps(data), ["Laskutus"])
+    assert not check.passed and not check.violations
+    assert [j.opportunity_number for j in check.unfounded_chats] == [2]

@@ -127,7 +127,8 @@ def test_the_writer_and_the_judge_share_the_chat_rules() -> None:
     )
     judge = (ROOT / "evals/assessment/prompts/already_has.md").read_text(encoding="utf-8")
     for rule in (
-        "tied to something on this website",
+        "A short FAQ of a few questions",
+        "about answering repeated questions",
         "These are not gains, alone or together: answering at once or outside office hours",
         "is not offered a chat assistant at all",
         "must be on the website today",

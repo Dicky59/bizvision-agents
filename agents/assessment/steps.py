@@ -68,6 +68,10 @@ async def write_report(
         company_size=visitor.company_size,
         max_hours=f"{MAX_HOURS_PER_OPPORTUNITY[visitor.company_size]:g}",
     )
+    signals = inputs.possible_signals_block(features)
+    if signals is not None:
+        # only then: without a signal the model wrote the instruction's condition into a report
+        system += "\n" + inputs.render("possible_signals")
     already_has = [
         c.model_dump(include={"what", "kind", "offered_to_customers", "quote"})
         for c in profile.existing_digital
@@ -79,7 +83,7 @@ async def write_report(
             inputs.visitor_block(visitor),
             inputs.json_block("profile", profile.model_dump(exclude={"existing_digital"})),
             inputs.json_block("already_has", already_has),
-            inputs.possible_signals_block(features),
+            signals,
             inputs.site_block(pages),
         ]
         if block is not None

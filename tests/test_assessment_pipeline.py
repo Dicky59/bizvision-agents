@@ -326,10 +326,12 @@ async def test_possible_signals_reach_only_the_report_step_and_are_not_claimed_a
     assert "tracker.other.test" not in second_input
     already = second_input.split("<already_has>")[1].split("</already_has>")[0]
     assert "vendor.test" not in already
+    assert "# Possible signals" in str(provider.calls[1]["system"])
 
     provider = ScriptedStops(profile_json(base, existing_digital=[]), opportunities_json(base=base))
     await run(sessionmaker, tenant_id, base, provider, FakeCrawl(base), use_cache=False)
     assert "<possible_signals>" not in provider.calls[1]["messages"][0].content
+    assert "possible" not in str(provider.calls[1]["system"]).casefold()
 
 
 async def test_unpriced_model_is_refused(sessionmaker: SM, tenant_id: uuid.UUID, base: str) -> None:

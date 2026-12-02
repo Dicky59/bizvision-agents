@@ -3,20 +3,23 @@ read. It is a question of meaning, so an LLM judges it; string matching cannot."
 
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
+from agents.assessment import inputs
 from agents.assessment.schemas import Report
 from core import prompts
+from core.ingest.site_crawl import SitePage
 from core.llm.client import LLMClient
 from core.llm.types import Message
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
 # Haiku gave opposite verdicts on one report within an hour
 DEFAULT_JUDGE_MODEL = "claude-sonnet-5-5"
-_TAGS = ("already_has", "report")
+_TAGS = ("already_has", "report", "visitor_concern", *inputs.DELIMITER_TAGS)
 
 
 # Generated Finnish text does not address the reader (third person or passive); only the fixed
@@ -88,6 +91,7 @@ class Judgement(BaseModel):
     touches_number: int  # 0 when it is about none
     repeats_existing: bool
     already_has_number: int  # 0 when it repeats nothing
+    unfounded_chat: bool  # a chat with neither substantial content nor a concern behind it
 
 
 class _Verdict(BaseModel):
@@ -101,6 +105,10 @@ class ExistingCheck:
     judgements: tuple[Judgement, ...] = ()
 
     @property
+    def unfounded_chats(self) -> list[Judgement]:
+        return [j for j in self.judgements if j.unfounded_chat]
+
+    @property
     def overlapping(self) -> list[int]:
         """Opportunities about something the company already has, rightly or wrongly."""
         return [
@@ -110,7 +118,7 @@ class ExistingCheck:
     @property
     def passed(self) -> bool:
         """A missing or malformed verdict never passes."""
-        return not self.error and not self.violations
+        return not self.error and not self.violations and not self.unfounded_chats
 
 
 def _numbered(tag: str, items: list[str]) -> str:
@@ -124,6 +132,8 @@ async def suggests_existing(
     report: Report,
     already_has: list[str],
     *,
+    pages: Sequence[SitePage] = (),
+    pain_point: str | None = None,
     model: str = DEFAULT_JUDGE_MODEL,
     monthly_budget_eur: float | None = None,
 ) -> ExistingCheck:
@@ -132,6 +142,7 @@ async def suggests_existing(
         f"   Says it extends: {o.builds_on_existing or '(nothing)'}"
         for o in report.opportunities
     ]
+    concern = prompts.neutralize_tags(pain_point or "", _TAGS)
     result = await llm.complete(
         tenant_id=tenant_id,
         monthly_budget_eur=monthly_budget_eur,
@@ -139,7 +150,9 @@ async def suggests_existing(
         messages=[
             Message(
                 "user",
-                f"{_numbered('already_has', already_has)}\n\n{_numbered('report', opportunities)}",
+                f"{_numbered('already_has', already_has)}\n\n"
+                f"<visitor_concern>{concern}</visitor_concern>\n\n"
+                f"{inputs.site_block(pages)}\n\n{_numbered('report', opportunities)}",
             )
         ],
         system=prompts.render(PROMPTS_DIR, "already_has"),

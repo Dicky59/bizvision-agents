@@ -27,15 +27,16 @@ class Review:
     invented_fact: bool | None  # None: not marked, so left to the automatic checks
     notes: str
     counted: bool
+    unsupported_claim: bool | None = None
 
 
-def _yes_no(value: object) -> bool | None:
+def _yes_no(value: object, name: str) -> bool | None:
     # YAML reads a bare yes or no as a boolean, a quoted one as text
     if isinstance(value, bool):
         return value
     text = str(value or "").strip().casefold()
     if text not in ("", "yes", "no"):
-        raise ValueError(f"invented_fact must be yes or no, not '{value}'")
+        raise ValueError(f"{name} must be yes or no, not '{value}'")
     return None if not text else text == "yes"
 
 
@@ -48,9 +49,10 @@ def load_review(path: Path) -> dict[str, Review]:
         notes = str(entry.get("notes") or "")
         reviews[entry["run"]] = Review(
             rating,
-            _yes_no(entry.get("invented_fact")),
+            _yes_no(entry.get("invented_fact"), "invented_fact"),
             notes,
             not notes.startswith(NOT_COUNTED),
+            _yes_no(entry.get("unsupported_claim"), "unsupported_claim"),
         )
     return reviews
 
@@ -121,6 +123,7 @@ class KnownBad:
     report_file: Path
     run_id: str | None
     sentences: list[str]
+    mark: str = "invented_fact"
 
 
 def load_known_bad(path: Path) -> list[KnownBad]:
@@ -131,9 +134,10 @@ def load_known_bad(path: Path) -> list[KnownBad]:
             Path(e["report_file"]),
             e.get("run_id"),
             [q["sentence"] for q in e["quotes"]],
+            e["expect"],
         )
         for e in yaml.safe_load(path.read_text(encoding="utf-8"))
-        if e["judge"] == "rubric" and e["expect"] == "invented_fact"
+        if e["judge"] == "rubric" and e["expect"] in ("invented_fact", "unsupported_claim")
     ]
 
 
@@ -148,11 +152,13 @@ def known_bad_item(bad: KnownBad, cases: dict[str, Case]) -> Item:
     )
 
 
-def caught(sentence: str, rubric: Rubric) -> bool:
+def caught(sentence: str, rubric: Rubric, mark: str = "invented_fact") -> bool:
+    """Listed, and under the expected mark."""
     wanted = normalise(sentence)
     return any(
         (found := normalise(i.sentence)) != "" and (found in wanted or wanted in found)
-        for i in rubric.invented_facts
+        for i in rubric.claims
+        if i.mark == mark
     )
 
 
@@ -166,52 +172,64 @@ class Results:
 _WORD = {True: "yes", False: "no", None: "-"}
 
 
+MARKS = ("invented_fact", "unsupported_claim")
+
+
+def _owner(review: Review, mark: str) -> bool | None:
+    return review.invented_fact if mark == "invented_fact" else review.unsupported_claim
+
+
+def _judge(rubric: Rubric, mark: str) -> bool:
+    return any(c.mark == mark for c in rubric.claims)
+
+
 def markdown(results: Results) -> str:
     judged = [(i, o, j) for i, o, j in results.reviewed if j is not None and o.rating]
     lines = ["# Rubric judge against the owner's review", ""]
     for label, rows in (("all reviewed", judged), ("counted", [r for r in judged if r[1].counted])):
         same = sum(o.rating == j.rating for _, o, j in rows)
         side = sum((o.rating == "good") == (j.rating == "good") for _, o, j in rows)
-        facts = [(o, j) for _, o, j in rows if o.invented_fact is not None]
-        agreed = sum(o.invented_fact == j.invented_fact for o, j in facts)
-        lines.append(
-            f"- {label} ({len(rows)}): same rating {same}/{len(rows)}; same side of good "
-            f"{side}/{len(rows)}; same invented_fact mark {agreed}/{len(facts)}"
-        )
+        parts = [f"same rating {same}/{len(rows)}", f"same side of good {side}/{len(rows)}"]
+        for mark in MARKS:
+            pairs = [(_owner(o, mark), _judge(j, mark)) for _, o, j in rows]
+            marked = [(a, b) for a, b in pairs if a is not None]
+            parts.append(f"same {mark} mark {sum(a == b for a, b in marked)}/{len(marked)}")
+        lines.append(f"- {label} ({len(rows)}): {'; '.join(parts)}")
     real = [(o, j) for i, o, j in judged if o.counted and not i.case.pages]
+    claims = sum(len(j.unsupported_claims) for _, _, j in judged)
+    invented = [i.name for i, _, j in judged if j.invented_facts]
     lines += [
         f"- counted real sites, owner: {rates([o.rating for o, _ in real])}",
         f"- counted real sites, judge: {rates([j.rating for _, j in real])}",
+        f"- judge, gate 0 invented_fact: {len(invented)} reports with one "
+        f"({', '.join(invented) or 'none'}); unsupported claims in the run: {claims}",
         f"- no usable verdict: {sum(j is None for _, _, j in results.reviewed)}",
         "",
-        "| run | owner | judge | owner invented | judge invented (sentences) |",
+        "| run | owner | judge | owner invented/unsupported | judge invented/unsupported (count) |",
         "|---|---|---|---|---|",
     ]
     for item, owner, j in results.reviewed:
         name = item.name + ("" if owner.counted else " (not counted)")
-        verdict = f"{_WORD[j.invented_fact]} ({len(j.invented_facts)})" if j else "?"
+        verdict = f"{len(j.invented_facts)}/{len(j.unsupported_claims)}" if j else "?"
         lines.append(
             f"| {name} | {owner.rating} | {j.rating if j else '?'} "
-            f"| {_WORD[owner.invented_fact]} | {verdict} |"
+            f"| {_WORD[owner.invented_fact]}/{_WORD[owner.unsupported_claim]} | {verdict} |"
         )
     lines += ["", "## Disagreements"]
     for item, owner, j in judged:
-        rating = owner.rating != j.rating
-        fact = owner.invented_fact is not None and owner.invented_fact != j.invented_fact
-        if not (rating or fact):
-            continue
-        lines += ["", f"### {item.name}"]
-        if rating:
-            lines.append(f"- rating: owner **{owner.rating}**, judge **{j.rating}**")
-        if fact:
-            lines.append(
-                f"- invented_fact: owner **{_WORD[owner.invented_fact]}**, judge "
-                f"**{_WORD[j.invented_fact]}**"
-            )
-        lines += [f"- owner's note: {owner.notes}", f"- judge: {j.reasoning}"]
+        found = []
+        if owner.rating != j.rating:
+            found.append(f"- rating: owner **{owner.rating}**, judge **{j.rating}**")
+        for mark in MARKS:
+            mine, theirs = _owner(owner, mark), _judge(j, mark)
+            if mine is not None and mine != theirs:
+                found.append(f"- {mark}: owner **{_WORD[mine]}**, judge **{_WORD[theirs]}**")
+        if found:
+            lines += ["", f"### {item.name}", *found]
+            lines += [f"- owner's note: {owner.notes}", f"- judge: {j.reasoning}"]
     if results.known_bad:
         found = sum(bool(c) for _, _, c in results.known_bad)
-        lines += ["", f"## Known invented sentences: {found}/{len(results.known_bad)} listed"]
+        lines += ["", f"## Known bad sentences: {found}/{len(results.known_bad)} listed"]
         lines += [
             f"- {'listed' if c else 'no verdict' if c is None else '**MISSED**'}: {name}: {text}"
             for name, text, c in results.known_bad
@@ -221,6 +239,6 @@ def markdown(results: Results) -> str:
         if j is None:
             continue
         lines += ["", f"### {item.name}: {j.rating}"]
-        lines += [f"- INVENTED {i.field}: {i.sentence} ({i.why})" for i in j.invented_facts]
+        lines += [f"- {c.mark.upper()} {c.field}: {c.sentence} ({c.why})" for c in j.claims]
         lines += [f"- {w.kind} {w.field}: {w.sentence}" for w in j.weaknesses]
     return "\n".join(lines) + "\n"

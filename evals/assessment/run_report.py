@@ -54,12 +54,13 @@ def case_markdown(record: RunRecord) -> str:
             "a prompt failure"
             for r in o.detection_gaps
         ]
+        lines += [f"- **unfounded chat** #{r['number']}: {r['reason']}" for r in o.unfounded_chats]
         if o.error:
             lines.append(f"- no overlap verdict: {o.error}")
     if record.rubric:
         g = record.rubric
         lines += ["", f"## Rubric judge: {g.rating}", g.reasoning]
-        lines += [f"- **invented** {i.field}: {i.sentence} ({i.why})" for i in g.invented_facts]
+        lines += [f"- **{c.mark}** {c.field}: {c.sentence} ({c.why})" for c in g.claims]
         lines += [f"- {w.kind} {w.field}: {w.sentence}" for w in g.weaknesses]
     if record.result and record.result["kind"] == "report":
         lines += ["", *_report_lines(Report.model_validate(record.result))]
@@ -120,10 +121,11 @@ def summary_markdown(outcome: RunOutcome, header: Sequence[str] = ()) -> str:
     graded = [r for r in records if r.rubric]
     for label, synthetic in (("real sites", False), ("synthetic sites", True)):
         if group := [r.rubric for r in graded if r.synthetic == synthetic and r.rubric]:
-            invented = sum(g.invented_fact for g in group)
+            invented = sum(bool(g.invented_facts) for g in group)
+            claims = sum(len(g.unsupported_claims) for g in group)
             lines.append(
                 f"Rubric judge, {label}: {rates([g.rating for g in group])}; invented facts in "
-                f"{invented}/{len(group)}."
+                f"{invented}/{len(group)} (gate: 0); unsupported claims: {claims}."
             )
     columns = (
         "run status checks-failed warnings suggestions overlap as-new gaps report-EUR model-s"
@@ -209,7 +211,10 @@ def _chat_lines(records: Sequence[RunRecord]) -> list[str]:
     for case_id, runs in by_case.items():
         with_chat = [r for r in runs if r.chat_suggestions]
         rejected = sum(
-            any(v["number"] in r.chat_suggestions for v in r.overlap.repeats)
+            any(
+                v["number"] in r.chat_suggestions
+                for v in [*r.overlap.repeats, *r.overlap.unfounded_chats]
+            )
             for r in with_chat
             if r.overlap
         )
@@ -231,12 +236,18 @@ def review_yaml(records: Sequence[RunRecord]) -> str:
             "run": r.run_id,
             "rating": "",  # good, acceptable or bad
             "invented_fact": "",  # yes or no
+            "unsupported_claim": "",  # yes or no
             "notes": "",
             "expectations_met": {e: "" for e in r.expectations},
         }
         for r in records
     ]
-    header = "# Your review. rating: good | acceptable | bad. invented_fact: yes | no.\n"
+    header = (
+        "# Your review. rating: good | acceptable | bad. invented_fact and "
+        "unsupported_claim: yes | no.\n"
+        "# invented_fact: tools, services, channels or numbers the company has or uses, without\n"
+        "# basis. unsupported_claim: assumed frequency, volume or manual effort.\n"
+    )
     return header + yaml.safe_dump(entries, allow_unicode=True, sort_keys=False, width=100)
 
 

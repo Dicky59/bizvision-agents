@@ -156,6 +156,10 @@ def judge_run(
     label: Annotated[str, typer.Option("--label", help="The saved run to judge")],
     name: Annotated[str, typer.Option("--name", help="Output file name")] = "judge",
     budget_eur: Annotated[float, typer.Option("--budget-eur", min=0.0)] = 3.0,
+    review: Annotated[
+        Path | None,
+        typer.Option("--review", help="Marks to compare with (default: the run's review.yaml)"),
+    ] = None,
     known_bad: Annotated[
         Path, typer.Option("--known-bad", help="Sentences the judge must list as invented")
     ] = snapshots.LOCAL / "judge_examples.yaml",
@@ -176,7 +180,7 @@ def judge_run(
     dirs = snapshot_dir or [snapshots.LOCAL / "snapshots"]
     try:
         cases = {c.id: c for c in assessment_runner.load_all(file)}
-        reviews = calibration.load_review(directory / "review.yaml")
+        reviews = calibration.load_review(review or directory / "review.yaml")
         # unmarked reports are the ones the owner left to the automatic checks
         items = [
             i
@@ -219,7 +223,7 @@ def judge_run(
             for entry in bad:
                 found = await verdict_for(bad_items[entry.id])
                 results.known_bad += [
-                    (entry.id, s, calibration.caught(s, found) if found else None)
+                    (entry.id, s, calibration.caught(s, found, entry.mark) if found else None)
                     for s in entry.sentences
                 ]
         except Exception as e:  # keep what was paid for

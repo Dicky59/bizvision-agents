@@ -39,8 +39,8 @@ SessionMaker = async_sessionmaker[AsyncSession]
 
 DEFAULT_BUDGET_EUR = 5.0
 # measured 2026-12-01, one report with its judge; the maximum includes a retried call
-TYPICAL_RUN_EUR = 0.20
-HIGH_RUN_EUR = 0.28
+TYPICAL_RUN_EUR = 0.23
+HIGH_RUN_EUR = 0.32
 RESERVE_PER_RUN_EUR = 0.45  # a run starts only if this much of the budget is left
 # this many runs in a row with a server or connection error: the service is not working
 MAX_FAILED_IN_A_ROW = 2
@@ -157,6 +157,7 @@ class Overlap:
     # the same, for items from the owner's own browsing: a detection gap, not a prompt failure
     detection_gaps: list[dict[str, Any]] = field(default_factory=list)
     says_it_builds_on: list[int] = field(default_factory=list)  # the report's own claim
+    unfounded_chats: list[dict[str, Any]] = field(default_factory=list)  # number, reason
     error: str | None = None
 
 
@@ -279,6 +280,8 @@ async def run_case(
                     tenant_id,
                     report,
                     case.already_has_texts,
+                    pages=site.pages,
+                    pain_point=case.pain_point,
                     model=judge_model,
                     monthly_budget_eur=config.limits.monthly_budget_eur,
                 )
@@ -288,6 +291,10 @@ async def run_case(
                 if verdict.error:
                     overlap.error = "no usable verdict"
                 overlap.overlapping = verdict.overlapping
+                overlap.unfounded_chats = [
+                    {"number": v.opportunity_number, "reason": v.reason}
+                    for v in verdict.unfounded_chats
+                ]
                 for v in verdict.violations:
                     item = (
                         case.already_has[v.already_has_number - 1]
