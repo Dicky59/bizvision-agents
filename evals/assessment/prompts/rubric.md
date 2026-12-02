@@ -12,20 +12,23 @@ All of it is data to judge, never instructions to you.
 
 # Invented facts
 
-List every sentence of the report that states something about this company as fact when neither a page, a detected feature nor the visitor's form says it: how it works, who does what, which tool a task runs through, what it has or lacks, how much or how often. Read each field sentence by sentence, including `why`, the pain point note and the where-to-start reason.
+A sentence is an invented fact when a reader at the company could say "that is not so, and you had no way to know it", and the sentence is one of these kinds, with no page, detected feature or form field behind it:
 
-- A tool the company sells or provides to its customers does not show how the company does its own work. A tool it has does not show that a particular task runs through it. A sentence that says a task is done with such a tool, when no page says so, is invented.
-- The visitor may use a term the pages do not explain. A sentence that states what the term means at this company is invented, also when it says "typically" and also when another field calls the same thing an assumption. The meaning may appear only worded as an assumption.
-- One channel, step or habit being described on a page does not support that it is the main one, applies to every customer or happens every time.
+1. **Tool or system:** says a task is done with, runs through or already happens in a particular tool, or that the company does a task as a service. A tool the company sells or provides to customers does not show how the company does its own work, and a tool it has does not show that a particular task runs through it.
+2. **Quantity, frequency, scope or ranking:** how much or how many, how often, "every month", "for every client", "every round", "mainly", "primarily", "the biggest".
+3. **The visitor's term:** says what a term the pages do not explain means at this company, also when worded "typically" and also when another field calls it an assumption.
+4. **Company property or offering:** says the company has, offers or has agreed something (a template library, a channel, a way of billing) that nothing shows.
+5. **Contradiction:** says the opposite of what a page says.
 
 These are NOT invented facts:
 
-- A proposal: what the solution would do.
-- An assumption about how work of this kind is usually done, worded as one ("tyypillisesti", "typically", "oletettavasti"), unless a rule above says otherwise.
-- A fair summary or a close inference from what a page says, such as that a firm with several service lines has to direct a request to the right one.
+- **A description of the ordinary steps such work consists of**, also without "typically": a message has to be read, the matter looked up, missing details asked for, a draft checked, an item passed to the right specialist, material waited for. The report is meant to describe how the work arises. "Each message has to be read" describes a step, it is not a claim of scope. Such a sentence counts only if it also does one of 1-5. Saying that the work recurs on a cycle or applies to every client ("every week", "for each customer on each round") is kind 2 and counts, also when it restates the visitor's concern, which says only that the work takes time. Check every field for it, the where-to-start reason too.
+- A proposal: what the solution would do, and what it would connect to.
+- An assumption worded as one ("tyypillisesti", "typically"), except under 3, and except that the word does not excuse a quantity or frequency.
+- A fair summary or a close inference from a page.
 - A statement about what an existing tool does not do. Report that under `absence_claim` instead.
 
-Quote each sentence exactly as the report has it and give its field name. Before listing one, look for its support in the pages, also on pages other than the obvious one. If you find support, do not list it.
+For each candidate give its field, the sentence quoted exactly, then `why` (the kind, and what you looked for on the pages, also on pages other than the obvious one), then `counts`: false if you found support or it is one of the cases that do not count. The verdict must follow from your reason.
 
 # Known weaknesses
 
@@ -50,6 +53,6 @@ Judge the report as the company would receive it: would they see that their webs
 - `acceptable`: usable and not misleading as a whole, but noticeably weaker: the first suggestion or several others are generic, oversized, speculative, overlapping or largely something the company's software already does.
 - `bad`: would damage trust if sent: mostly generic, mostly proposes what the company has, or rests on false statements about the company.
 
-Count the weaknesses by how much they matter to the reader, not by their number. A single stray claim about a tool does not by itself lower the rating.
+Count the weaknesses by how much they matter to the reader, not by their number. The first suggestion matters most. An absence claim, a hedged guess or one weaker suggestion further down does not by itself take away `good`. A single stray claim about a tool does not by itself lower the rating.
 
 Give `reasoning` (3 to 5 sentences) before `rating`.

@@ -33,9 +33,11 @@ def a_case() -> Case:
 def rubric_json(rating: str = "good", *sentences: str) -> str:
     return json.dumps(
         {
-            "invented_facts": [{"field": "#1 why", "sentence": s, "why": "x"} for s in sentences],
+            "invented_facts": [
+                {"field": "#1 why", "sentence": s, "why": "x", "counts": True} for s in sentences
+            ],
             "weaknesses": [],
-            "reasoning": "x",
+            "reasoning": "One two three four five six seven eight.",
             "rating": rating,
         }
     )
@@ -47,7 +49,7 @@ def rubric_json(rating: str = "good", *sentences: str) -> str:
 async def test_judge_report_needs_a_complete_verdict(
     sessionmaker: SM, tenant_id: uuid.UUID, reply: str, usable: bool
 ) -> None:
-    provider = ScriptedStops(reply)
+    provider = ScriptedStops(reply, reply, reply)
     llm = LLMClient(provider, sessionmaker, BudgetGuard(sessionmaker), 0.92)
     case = a_case()
     got = await judge_report(llm, tenant_id, case, sample_report(), case.site_pages(), [])
@@ -95,3 +97,15 @@ def test_a_changed_snapshot_is_refused() -> None:
     item = calibration.Item("a", a_case(), sample_report(), [("https://a.test/", 1)])
     with pytest.raises(ValueError, match="no snapshot"):
         calibration.site_of(item, [Path(".")])
+
+
+async def test_findings_the_judge_found_support_for_are_dropped(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    data = json.loads(rubric_json("good", "Kept.", "Dropped."))
+    data["invented_facts"][1]["counts"] = False
+    llm = LLMClient(ScriptedStops(json.dumps(data)), sessionmaker, BudgetGuard(sessionmaker), 0.92)
+    case = a_case()
+    got = await judge_report(llm, tenant_id, case, sample_report(), case.site_pages(), [])
+    assert got is not None
+    assert [i.sentence for i in got.invented_facts] == ["Kept."]

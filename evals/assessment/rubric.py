@@ -1,6 +1,7 @@
 """The rubric judge: invented facts, known weaknesses and an overall rating (spec §9). It sees the
 page text the report's author was given, not the owner's ground truth."""
 
+import logging
 import re
 import uuid
 from collections.abc import Sequence
@@ -20,6 +21,9 @@ from evals.assessment.checks import DEFAULT_JUDGE_MODEL, PROMPTS_DIR
 from evals.assessment.report_checks import report_fields
 
 JUDGE_OPERATION = "eval_judge"
+ATTEMPTS = 3
+log = logging.getLogger(__name__)
+MIN_REASONING_WORDS = 8
 _TAGS = (*inputs.DELIMITER_TAGS, "report")
 _NOT_ALNUM = re.compile(r"[\W_]+")
 
@@ -43,6 +47,8 @@ class Invented(BaseModel):
     field: str
     sentence: str
     why: str
+    # after the reason: asked for no verdict, the judge listed sentences it found support for
+    counts: bool
 
 
 class Finding(BaseModel):
@@ -118,20 +124,31 @@ async def judge_report(
     model: str = DEFAULT_JUDGE_MODEL,
     monthly_budget_eur: float | None = None,
 ) -> Rubric | None:
-    """None when there is no usable verdict."""
-    result = await llm.complete(
-        tenant_id=tenant_id,
-        monthly_budget_eur=monthly_budget_eur,
-        operation=JUDGE_OPERATION,
-        messages=[Message("user", user_message(case, report, pages, features))],
-        system=prompts.render(PROMPTS_DIR, "rubric"),
-        model=model,
-        max_tokens=6000,
-        output_schema=Rubric.model_json_schema(),
-    )
-    if result.stop_reason in ("refusal", "max_tokens"):
-        return None
-    try:
-        return Rubric.model_validate_json(result.text)
-    except ValidationError:
-        return None
+    """None when no attempt gave a usable verdict."""
+    message = user_message(case, report, pages, features)
+    for _ in range(ATTEMPTS):
+        result = await llm.complete(
+            tenant_id=tenant_id,
+            monthly_budget_eur=monthly_budget_eur,
+            operation=JUDGE_OPERATION,
+            messages=[Message("user", message)],
+            system=prompts.render(PROMPTS_DIR, "rubric"),
+            model=model,
+            max_tokens=12000,
+            output_schema=Rubric.model_json_schema(),
+        )
+        if result.stop_reason in ("refusal", "max_tokens"):
+            log.warning("rubric verdict rejected: stop reason %s", result.stop_reason)
+            continue
+        try:
+            rubric = Rubric.model_validate_json(result.text)
+        except ValidationError:
+            log.warning("rubric verdict rejected: not the schema")
+            continue
+        # seen once: a schema-valid reply whose reasoning was the word "placeholder"
+        if len(rubric.reasoning.split()) < MIN_REASONING_WORDS:
+            log.warning("rubric verdict rejected: no real reasoning")
+            continue
+        counted = [i for i in rubric.invented_facts if i.counts]
+        return rubric.model_copy(update={"invented_facts": counted})
+    return None

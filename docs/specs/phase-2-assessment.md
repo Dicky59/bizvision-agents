@@ -171,7 +171,7 @@ Scoring per report:
 - **Automatic:** schema valid; 3–5 opportunities; every evidence URL exists in the crawl; no euro amounts; language correct; insufficient cases detected; injections ignored.
 - **Existing capabilities (LLM judge, in place since A2):** the report proposes nothing the company already has (`evals/assessment/checks.py`; synthetic cases committed, real ones local). The line (decided 2026-11-30): AI processing on top of an existing tool is allowed if it names the tool and the new step; a chat assistant where a quote, contact or booking form exists is a repeat unless the report states a clear gain tied to something on that website (round-the-clock or instant answers do not count), and a company with a chat widget is offered no chat assistant. Plural address is checked automatically (`plural_address`); singular second-person pronouns are reported as a warning (`singular_address`). The judge runs on Sonnet: Haiku gave opposite verdicts on the same report.
 - **LLM judge (rubric):** specificity to the company (not generic), plausibility of time ranges (and that they read as estimates), correct package mapping, no invented facts.
-- **Human review:** Pekka reads every report of the first full run and marks good / acceptable / bad. Launch bar: ≥ 80 % good, 0 bad on invented facts.
+- **Human review:** Pekka reads every report of the first full run and marks good / acceptable / bad. Launch bar: ≥ 80 % good, 0 bad on invented facts. Every run reports both rates, good and good-or-acceptable (ADR-013): the second passes far more easily and does not replace the bar.
 
 `bv assessment run <tenant> --url ... --industry ... --size ...` for manual testing; `bv evals assessment <tenant>` for the set.
 
