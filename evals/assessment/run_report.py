@@ -8,6 +8,7 @@ from statistics import mean
 import yaml
 
 from agents.assessment.schemas import Report
+from evals.assessment.rubric import rates
 from evals.assessment.runner import RunOutcome, RunRecord
 
 REPORT_COST_TARGET_EUR = 0.15  # spec §9; reported, not enforced, until the owner decides
@@ -55,6 +56,11 @@ def case_markdown(record: RunRecord) -> str:
         ]
         if o.error:
             lines.append(f"- no overlap verdict: {o.error}")
+    if record.rubric:
+        g = record.rubric
+        lines += ["", f"## Rubric judge: {g.rating}", g.reasoning]
+        lines += [f"- **invented** {i.field}: {i.sentence} ({i.why})" for i in g.invented_facts]
+        lines += [f"- {w.kind} {w.field}: {w.sentence}" for w in g.weaknesses]
     if record.result and record.result["kind"] == "report":
         lines += ["", *_report_lines(Report.model_validate(record.result))]
     elif record.result:
@@ -111,6 +117,14 @@ def summary_markdown(outcome: RunOutcome, header: Sequence[str] = ()) -> str:
         lines += [f"**STOPPED: {outcome.stopped}**", f"Not run: {', '.join(outcome.not_run)}", ""]
     passed = sum(not r.failed_checks for r in records)
     lines.append(f"Checks passed in {passed} of {len(records)} runs.")
+    graded = [r for r in records if r.rubric]
+    for label, synthetic in (("real sites", False), ("synthetic sites", True)):
+        if group := [r.rubric for r in graded if r.synthetic == synthetic and r.rubric]:
+            invented = sum(g.invented_fact for g in group)
+            lines.append(
+                f"Rubric judge, {label}: {rates([g.rating for g in group])}; invented facts in "
+                f"{invented}/{len(group)}."
+            )
     columns = (
         "run status checks-failed warnings suggestions overlap as-new gaps report-EUR model-s"
     ).split()

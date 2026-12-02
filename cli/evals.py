@@ -8,7 +8,7 @@ from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 import yaml
@@ -22,7 +22,7 @@ from cli.tenants import _fail, run_with_sessionmaker
 from core.config import get_settings
 from core.db.models import UsageEvent
 from core.tenants.config import TenantConfig
-from evals.assessment import run_report, snapshots
+from evals.assessment import calibration, run_report, snapshots
 from evals.assessment import runner as assessment_runner
 from evals.cases import EvalCase, load_cases
 from evals.judge import DEFAULT_JUDGE_MODEL
@@ -68,6 +68,9 @@ def assessment(
     include_holdout: Annotated[
         bool, typer.Option("--include-holdout", help="Also run the holdout cases")
     ] = False,
+    rubric: Annotated[
+        bool, typer.Option("--rubric/--no-rubric", help="Rate each report with the rubric judge")
+    ] = True,
     file: Annotated[
         Path, typer.Option("--file", help="Real cases (gitignored); synthetic ones are always on")
     ] = snapshots.LOCAL / "cases.yaml",
@@ -135,6 +138,7 @@ def assessment(
             eur_per_usd=get_settings().eur_per_usd,
             repeats=repeats,
             budget_eur=budget_eur,
+            rubric=rubric,
             on_record=save,
         )
 
@@ -143,6 +147,97 @@ def assessment(
     typer.echo("\n" + run_report.summary_markdown(outcome, header))
     typer.echo(f"Written to {directory}")
     if outcome.stopped or any(r.failed_checks for r in outcome.records):
+        raise typer.Exit(code=1)
+
+
+@app.command("judge")
+def judge_run(
+    slug: Annotated[str, typer.Argument(help="Tenant slug")],
+    label: Annotated[str, typer.Option("--label", help="The saved run to judge")],
+    name: Annotated[str, typer.Option("--name", help="Output file name")] = "judge",
+    budget_eur: Annotated[float, typer.Option("--budget-eur", min=0.0)] = 3.0,
+    known_bad: Annotated[
+        Path, typer.Option("--known-bad", help="Sentences the judge must list as invented")
+    ] = snapshots.LOCAL / "judge_examples.yaml",
+    file: Annotated[Path, typer.Option("--file")] = snapshots.LOCAL / "cases.yaml",
+    snapshot_dir: Annotated[
+        list[Path] | None,
+        typer.Option("--snapshots", help="Tried in order until one matches the run's pages"),
+    ] = None,
+    runs: Annotated[Path, typer.Option("--runs")] = snapshots.LOCAL / "runs",
+) -> None:
+    """Run the rubric judge on a saved run and compare it with the owner's review.yaml.
+
+    Spends LLM money. Stops at the first error.
+    """
+    if not _LABEL.fullmatch(name):
+        raise _fail("--name may hold letters, digits, '.', '_' and '-'")
+    directory = runs / label
+    dirs = snapshot_dir or [snapshots.LOCAL / "snapshots"]
+    try:
+        cases = {c.id: c for c in assessment_runner.load_all(file)}
+        reviews = calibration.load_review(directory / "review.yaml")
+        # unmarked reports are the ones the owner left to the automatic checks
+        items = [
+            i
+            for i in calibration.run_items(directory, cases)
+            if i.name in reviews and reviews[i.name].invented_fact is not None
+        ]
+        bad = calibration.load_known_bad(known_bad) if known_bad.exists() else []
+        bad_items = {b.id: calibration.known_bad_item(b, cases) for b in bad}
+        for item in [*items, *bad_items.values()]:  # a missing site shows before any spending
+            calibration.site_of(item, dirs)
+    except (OSError, KeyError, StopIteration, ValueError, yaml.YAMLError) as e:
+        raise _fail(str(e)) from e
+
+    async def go(sessionmaker: SessionMaker) -> tuple[calibration.Results, str | None, float]:
+        async with sessionmaker() as session:
+            tenant_id, config = await load_tenant(session, slug)
+        capped = await assessment_runner.capped_config(sessionmaker, tenant_id, config, budget_eur)
+        llm = assessment_runner.MeteredLLM(
+            deps.DEPS.make_eval_llm(sessionmaker), get_settings().eur_per_usd
+        )
+        results = calibration.Results()
+        verdicts: dict[tuple[str, str], Any] = {}
+
+        async def verdict_for(item: calibration.Item) -> Any:
+            key = (item.case.id, item.report.model_dump_json())
+            if key not in verdicts:
+                verdicts[key] = await calibration.judge_item(
+                    llm,
+                    tenant_id,
+                    item,
+                    dirs,
+                    monthly_budget_eur=capped.limits.monthly_budget_eur,
+                )
+                typer.echo(f"  judged {item.name}  (EUR {llm.cost(judge=True):.2f} so far)")
+            return verdicts[key]
+
+        try:
+            for item in items:
+                results.reviewed.append((item, reviews[item.name], await verdict_for(item)))
+            for entry in bad:
+                found = await verdict_for(bad_items[entry.id])
+                results.known_bad += [
+                    (entry.id, s, calibration.caught(s, found) if found else None)
+                    for s in entry.sentences
+                ]
+        except Exception as e:  # keep what was paid for
+            return results, f"{type(e).__name__}: {str(e)[:300]}", llm.cost(judge=True)
+        return results, None, llm.cost(judge=True)
+
+    results, stopped, spent = run_with_sessionmaker(go)
+    text = calibration.markdown(results)
+    if stopped:
+        text = f"**STOPPED: {stopped}**\n\n{text}"
+    (directory / f"{name}.md").write_text(text, encoding="utf-8", newline="\n")
+    raw = {i.name: j.model_dump(mode="json") if j else None for i, _, j in results.reviewed}
+    (directory / f"{name}.json").write_text(
+        json.dumps(raw, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
+    )
+    typer.echo(text.split("## Everything the judge listed")[0])
+    typer.echo(f"Cost EUR {spent:.2f}. Written to {directory / name}.md")
+    if stopped:
         raise typer.Exit(code=1)
 
 

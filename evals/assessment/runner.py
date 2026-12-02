@@ -33,15 +33,15 @@ from evals.assessment import snapshots
 from evals.assessment.cases import SYNTHETIC, Case, load_cases
 from evals.assessment.checks import DEFAULT_JUDGE_MODEL, suggests_existing
 from evals.assessment.report_checks import Check, Warn, check_result, warnings_for
+from evals.assessment.rubric import JUDGE_OPERATION, Rubric, judge_report
 
 SessionMaker = async_sessionmaker[AsyncSession]
 
 DEFAULT_BUDGET_EUR = 5.0
 # measured 2026-12-01, one report with its judge; the maximum includes a retried call
-TYPICAL_RUN_EUR = 0.14
-HIGH_RUN_EUR = 0.18
-RESERVE_PER_RUN_EUR = 0.30  # a run starts only if this much of the budget is left
-JUDGE_OPERATION = "eval_judge"
+TYPICAL_RUN_EUR = 0.20
+HIGH_RUN_EUR = 0.28
+RESERVE_PER_RUN_EUR = 0.45  # a run starts only if this much of the budget is left
 # this many runs in a row with a server or connection error: the service is not working
 MAX_FAILED_IN_A_ROW = 2
 
@@ -184,6 +184,7 @@ class RunRecord:
     listed_already_has: int  # how much the case says the company has
     chat_suggestions: list[int]
     expectations: list[str]
+    rubric: Rubric | None = None
 
     @property
     def failed_checks(self) -> list[Check]:
@@ -191,6 +192,7 @@ class RunRecord:
 
     def to_json(self) -> dict[str, Any]:
         data = asdict(self)
+        data["rubric"] = self.rubric.model_dump(mode="json") if self.rubric else None
         for page in data["pages"]:
             page["sent_chars"] = len(page.pop("sent"))
             page["cut_chars"] = len(page.pop("cut"))
@@ -241,6 +243,7 @@ async def run_case(
     repeat: int,
     crawl_seconds: float | None = None,
     judge_model: str = DEFAULT_JUDGE_MODEL,
+    rubric: bool = False,
 ) -> RunRecord:
     started = time.monotonic()
     assessment_id = await _new_row(sessionmaker, tenant_id, case, site.url)
@@ -302,7 +305,23 @@ async def run_case(
                         overlap.repeats.append(entry)
         elif not case.already_has:
             overlap.error = "the case lists nothing the company has"
+    grade = None
+    if report is not None and rubric and llm.fatal is None:
+        try:
+            grade = await judge_report(
+                llm,
+                tenant_id,
+                case,
+                report,
+                site.pages,
+                site.features,
+                model=judge_model,
+                monthly_budget_eur=config.limits.monthly_budget_eur,
+            )
+        except Exception:  # the report stands; `llm` has kept the error
+            pass
     return RunRecord(
+        rubric=grade,
         run_id=run_id,
         case_id=case.id,
         repeat=repeat,
@@ -372,6 +391,7 @@ async def run_evals(
     repeats: int = 1,
     budget_eur: float = DEFAULT_BUDGET_EUR,
     judge_model: str = DEFAULT_JUDGE_MODEL,
+    rubric: bool = False,
     on_record: Callable[[RunOutcome], None] = lambda outcome: None,
 ) -> RunOutcome:
     """Raises ValueError, before any money is spent, if a site is missing."""
@@ -402,6 +422,7 @@ async def run_evals(
             repeat=repeat,
             crawl_seconds=crawl_seconds,
             judge_model=judge_model,
+            rubric=rubric,
         )
         outcome.records.append(record)
         failed_in_a_row = failed_in_a_row + 1 if llm.errors else 0
