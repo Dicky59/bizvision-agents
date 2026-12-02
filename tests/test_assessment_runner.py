@@ -19,7 +19,7 @@ from core.llm.budget import BudgetGuard
 from core.llm.client import LLMClient
 from core.llm.errors import BudgetExceeded
 from evals.assessment import run_report, snapshots
-from evals.assessment.cases import SYNTHETIC, Case
+from evals.assessment.cases import SYNTHETIC, AlreadyHas, Case
 from evals.assessment.report_checks import check_result, warnings_for
 from evals.assessment.runner import (
     RunOutcome,
@@ -154,7 +154,9 @@ async def test_a_run_records_costs_and_leaves_the_crawl_cache_alone(
     host = f"{uuid.uuid4().hex}"
     real = real_case(tmp_path, host)
     provider = ScriptedStops(*report_script(host), verdict(False, True, False))
-    real = real.model_copy(update={"already_has": ["Verkkoajanvaraus"], "expectations": ["E"]})
+    real = real.model_copy(
+        update={"already_has": [AlreadyHas(text="Verkkoajanvaraus")], "expectations": ["E"]}
+    )
     outcome = await evaluate(sessionmaker, tenant_id, [real], provider, tmp_path)
     (record,) = outcome.records
     assert outcome.stopped is None and record.status == "ready" and not record.failed_checks
@@ -436,3 +438,43 @@ async def test_the_run_folder(sessionmaker: SM, tenant_id: uuid.UUID, tmp_path: 
 def test_a_stopped_run_says_so_in_the_summary() -> None:
     summary = run_report.summary_markdown(RunOutcome(stopped="API error", not_run=["b"]))
     assert "STOPPED: API error" in summary and "Not run: b" in summary
+
+
+def test_a_plain_string_is_from_the_snapshot_and_the_owner_can_say_otherwise() -> None:
+    c = case(
+        "a",
+        already_has=["Lomake", {"text": "Kirjautumissivu", "source": "owner_browser"}],
+    )
+    assert [(i.text, i.source) for i in c.already_has] == [
+        ("Lomake", "snapshot"),
+        ("Kirjautumissivu", "owner_browser"),
+    ]
+    assert c.already_has_texts == ["Lomake", "Kirjautumissivu"]
+    with pytest.raises(ValueError, match="source"):
+        case("a", already_has=[{"text": "x", "source": "guess"}])
+
+
+async def test_a_repeat_of_something_only_the_owner_saw_is_a_gap_and_not_a_prompt_failure(
+    sessionmaker: SM, tenant_id: uuid.UUID, tmp_path: Path
+) -> None:
+    # `verdict` always points at item 1
+    seen = case("a", already_has=["Lomake"])
+    unseen = case("b", already_has=[{"text": "Chat", "source": "owner_browser"}])
+    provider = ScriptedStops(
+        *report_script("a"),
+        verdict(False, True, False),
+        *report_script("b"),
+        verdict(False, True, False),
+    )
+    outcome = await evaluate(sessionmaker, tenant_id, [seen, unseen], provider, tmp_path)
+    first, second = (r.overlap for r in outcome.records)
+    assert first is not None and second is not None
+    assert [(r["number"], r["item"]) for r in first.repeats] == [(2, "Lomake")]
+    assert first.detection_gaps == []
+    assert second.repeats == [] and [(r["number"], r["item"]) for r in second.detection_gaps] == [
+        (2, "Chat")
+    ]
+    summary = run_report.summary_markdown(outcome)
+    assert "| gaps |" in summary and "detection gaps (positions)" in summary
+    assert "**detection gap** #2: Chat" in run_report.case_markdown(outcome.records[1])
+    assert "**detection gap**" not in run_report.case_markdown(outcome.records[0])

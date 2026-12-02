@@ -47,6 +47,12 @@ def case_markdown(record: RunRecord) -> str:
         lines += [
             f"- **proposed as new** #{r['number']}: {r['item']} ({r['reason']})" for r in o.repeats
         ]
+        lines += [
+            f"- **detection gap** #{r['number']}: {r['item']} ({r['reason']}). The item is from "
+            "the owner's own browsing, which the model cannot see: bad for the visitor, but not "
+            "a prompt failure"
+            for r in o.detection_gaps
+        ]
         if o.error:
             lines.append(f"- no overlap verdict: {o.error}")
     if record.result and record.result["kind"] == "report":
@@ -106,8 +112,8 @@ def summary_markdown(outcome: RunOutcome, header: Sequence[str] = ()) -> str:
     passed = sum(not r.failed_checks for r in records)
     lines.append(f"Checks passed in {passed} of {len(records)} runs.")
     columns = (
-        "run status checks-failed warnings suggestions overlap as-new report-EUR model-s".split()
-    )
+        "run status checks-failed warnings suggestions overlap as-new gaps report-EUR model-s"
+    ).split()
     lines += ["", f"| {' | '.join(columns)} |", "|---" * len(columns) + "|"]
     for r in records:
         o = r.overlap
@@ -120,6 +126,7 @@ def summary_markdown(outcome: RunOutcome, header: Sequence[str] = ()) -> str:
             str(o.suggestions) if o else "-",
             str(len(o.overlapping)) if o and judged else "-",
             str(len(o.repeats)) if o and judged else "-",
+            str(len(o.detection_gaps)) if o and judged else "-",
             f"{r.report_cost_eur:.3f}",
             f"{_seconds(r):.0f}",
         ]
@@ -160,8 +167,9 @@ def _overlap_lines(records: Sequence[RunRecord]) -> list[str]:
     proposals "as new" would sit in the reports of the companies that have most, at the end."""
     lines = [
         "## Overlap with what the company has (judge not calibrated)",
-        "| run | listed | suggestions | about something it has | proposed as new (positions) |",
-        "|---|---|---|---|---|",
+        "| run | listed | suggestions | about something it has | proposed as new (positions) "
+        "| detection gaps (positions) |",
+        "|---|---|---|---|---|---|",
     ]
     for r in records:
         o = r.overlap
@@ -170,14 +178,17 @@ def _overlap_lines(records: Sequence[RunRecord]) -> list[str]:
         positions = _numbers([v["number"] for v in o.repeats])
         lines.append(
             f"| {r.run_id} | {r.listed_already_has} | {o.suggestions} | {len(o.overlapping)} "
-            f"| {positions} |"
+            f"| {positions} | {_numbers([v['number'] for v in o.detection_gaps])} |"
         )
     return lines
 
 
 def _chat_lines(records: Sequence[RunRecord]) -> list[str]:
-    lines = ["## Chat assistant suggestions", "| case | runs | with a chat | judged as new |"]
-    lines.append("|---|---|---|---|")
+    lines = [
+        "## Chat assistant suggestions",
+        "| case | runs | with a chat | judged as new | detection gap |",
+        "|---|---|---|---|---|",
+    ]
     by_case: dict[str, list[RunRecord]] = {}
     for r in records:
         by_case.setdefault(r.case_id, []).append(r)
@@ -188,10 +199,15 @@ def _chat_lines(records: Sequence[RunRecord]) -> list[str]:
             for r in with_chat
             if r.overlap
         )
+        gaps = sum(
+            any(v["number"] in r.chat_suggestions for v in r.overlap.detection_gaps)
+            for r in with_chat
+            if r.overlap
+        )
         if with_chat or len(runs) > 1:
-            lines.append(f"| {case_id} | {len(runs)} | {len(with_chat)} | {rejected} |")
-    if len(lines) == 3:
-        lines.append("| (none suggested) | | | |")
+            lines.append(f"| {case_id} | {len(runs)} | {len(with_chat)} | {rejected} | {gaps} |")
+    if len(lines) == 4:
+        lines.append("| (none suggested) | | | | |")
     return lines
 
 

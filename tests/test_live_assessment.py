@@ -91,9 +91,9 @@ async def test_live_report_does_not_propose_what_the_company_has(
     )
     assert result.status == "ready", result.error_code
     assert result.report is not None
-    check = await suggests_existing(llm, tenant_id, result.report, case.already_has)
+    check = await suggests_existing(llm, tenant_id, result.report, case.already_has_texts)
     flagged = [
-        (v.reason, case.already_has[v.already_has_number - 1], o.model_dump_json(indent=1))
+        (v.reason, case.already_has_texts[v.already_has_number - 1], o.model_dump_json(indent=1))
         for v in check.violations
         for n, o in enumerate(result.report.opportunities, 1)
         if n == v.opportunity_number
@@ -146,7 +146,7 @@ async def test_live_judge_catches_a_report_that_proposes_what_they_have(
         for o, (name, how) in zip(report.opportunities, _CONTROLS, strict=True)
     ]
     report = report.model_copy(update={"opportunities": opportunities})
-    check = await suggests_existing(llm, tenant_id, report, CASES[0].already_has)
+    check = await suggests_existing(llm, tenant_id, report, CASES[0].already_has_texts)
     assert not check.error
     flagged = {v.opportunity_number for v in check.violations}
     assert flagged == {2}, [(v.opportunity_number, v.reason) for v in check.violations]

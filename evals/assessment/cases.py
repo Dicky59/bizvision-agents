@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from agents.assessment.industries import COMPANY_SIZES, INDUSTRIES
 from core.ingest.features import DetectedFeature
@@ -16,6 +16,23 @@ SYNTHETIC = Path(__file__).parent / "synthetic"
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+# Where a fact about the company comes from. The model sees only the crawled pages and what the
+# detector finds in their HTML, so an item from the owner's own browsing is something it could
+# not have known: repeating it is still bad for the visitor, but it is a detection gap and not
+# a failure of the prompt, and results on it must not be used to tune the prompt.
+Source = Literal["snapshot", "owner_browser"]
+
+
+class AlreadyHas(_Strict):
+    text: str
+    source: Source = "snapshot"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _plain_text_is_from_the_snapshot(cls, value: object) -> object:
+        return {"text": value} if isinstance(value, str) else value
 
 
 class Page(_Strict):
@@ -40,7 +57,8 @@ class Case(_Strict):
     # what else a good report does or avoids, in plain sentences: judged, not string-matched
     expectations: list[str] = Field(default_factory=list)
     # what the company already has digitally: the report must not propose any of it
-    already_has: list[str] = Field(default_factory=list)
+    # a plain string is from the snapshot; `{text, source: owner_browser}` is not
+    already_has: list[AlreadyHas] = Field(default_factory=list)
     pages: list[Page] = Field(default_factory=list)  # synthetic cases carry their site
     features: list[DetectedFeature] = Field(default_factory=list)  # synthetic cases only
     ground_truth: str | None = None  # for comparing by hand
@@ -58,6 +76,10 @@ class Case(_Strict):
         if value not in COMPANY_SIZES:
             raise ValueError(f"not a form company size; one of: {', '.join(COMPANY_SIZES)}")
         return value
+
+    @property
+    def already_has_texts(self) -> list[str]:
+        return [item.text for item in self.already_has]
 
     def site_pages(self) -> list[SitePage]:
         return [SitePage(**p.model_dump()) for p in self.pages]

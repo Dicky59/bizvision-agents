@@ -152,7 +152,10 @@ class Overlap:
 
     suggestions: int
     overlapping: list[int] = field(default_factory=list)
-    repeats: list[dict[str, Any]] = field(default_factory=list)  # number, item, reason
+    # number, item, reason: only items that the model could have seen (snapshot)
+    repeats: list[dict[str, Any]] = field(default_factory=list)
+    # the same, for items from the owner's own browsing: a detection gap, not a prompt failure
+    detection_gaps: list[dict[str, Any]] = field(default_factory=list)
     says_it_builds_on: list[int] = field(default_factory=list)  # the report's own claim
     error: str | None = None
 
@@ -272,7 +275,7 @@ async def run_case(
                     llm,
                     tenant_id,
                     report,
-                    case.already_has,
+                    case.already_has_texts,
                     model=judge_model,
                     monthly_budget_eur=config.limits.monthly_budget_eur,
                 )
@@ -282,16 +285,21 @@ async def run_case(
                 if verdict.error:
                     overlap.error = "no usable verdict"
                 overlap.overlapping = verdict.overlapping
-                overlap.repeats = [
-                    {
-                        "number": v.opportunity_number,
-                        "item": case.already_has[v.already_has_number - 1]
+                for v in verdict.violations:
+                    item = (
+                        case.already_has[v.already_has_number - 1]
                         if 0 < v.already_has_number <= len(case.already_has)
-                        else None,
+                        else None
+                    )
+                    entry = {
+                        "number": v.opportunity_number,
+                        "item": item.text if item else None,
                         "reason": v.reason,
                     }
-                    for v in verdict.violations
-                ]
+                    if item is not None and item.source == "owner_browser":
+                        overlap.detection_gaps.append(entry)
+                    else:
+                        overlap.repeats.append(entry)
         elif not case.already_has:
             overlap.error = "the case lists nothing the company has"
     return RunRecord(
