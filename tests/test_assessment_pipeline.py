@@ -306,6 +306,32 @@ async def test_detected_features_reach_both_steps_and_survive_the_cache(
     assert len(crawl.calls) == 1
 
 
+async def test_possible_signals_reach_only_the_report_step_and_are_not_claimed_as_had(
+    sessionmaker: SM, tenant_id: uuid.UUID, base: str
+) -> None:
+    features = [
+        DetectedFeature("chat", f"{base}/", vendor="widgets.vendor.test", certainty="possible"),
+        DetectedFeature("tool", f"{base}/", vendor="app.vendor.test", certainty="possible"),
+        DetectedFeature("script", f"{base}/", vendor="tracker.other.test", certainty="possible"),
+    ]
+    provider = ScriptedStops(profile_json(base, existing_digital=[]), opportunities_json(base=base))
+    result, _ = await run(
+        sessionmaker, tenant_id, base, provider, FakeCrawl(base, features=features)
+    )
+    assert result.status == "ready"
+    profile_input, second_input = (c["messages"][0].content for c in provider.calls)
+    assert "vendor.test" not in profile_input
+    signals = second_input.split("<possible_signals>")[1].split("</possible_signals>")[0]
+    assert "widgets.vendor.test" in signals and "app.vendor.test" in signals
+    assert "tracker.other.test" not in second_input
+    already = second_input.split("<already_has>")[1].split("</already_has>")[0]
+    assert "vendor.test" not in already
+
+    provider = ScriptedStops(profile_json(base, existing_digital=[]), opportunities_json(base=base))
+    await run(sessionmaker, tenant_id, base, provider, FakeCrawl(base), use_cache=False)
+    assert "<possible_signals>" not in provider.calls[1]["messages"][0].content
+
+
 async def test_unpriced_model_is_refused(sessionmaker: SM, tenant_id: uuid.UUID, base: str) -> None:
     """Its cost would be recorded as zero and slip past the budgets."""
     with pytest.raises(ValueError, match="no pricing"):

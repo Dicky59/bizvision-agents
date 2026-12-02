@@ -131,6 +131,23 @@ def features_block(features: Sequence[DetectedFeature]) -> str:
     )
 
 
+_POSSIBLE: dict[str, str] = {
+    "chat": "possible chat widget from an unrecognised provider",
+    "tool": "link to the login page of another provider's app (what it does is not known)",
+}
+
+
+def possible_signals_block(features: Sequence[DetectedFeature]) -> str | None:
+    """Weaker findings for the report step: facts about the HTML, never about what the company
+    has or uses. None when there are none, so that most prompts stay as they are."""
+    signals = [
+        {"what": _POSSIBLE[f.kind], "host": f.vendor, "page": f.page_url}
+        for f in features
+        if f.certainty == "possible" and f.kind in _POSSIBLE
+    ]
+    return json_block("possible_signals", signals) if signals else None
+
+
 def detected_capabilities(features: Sequence[DetectedFeature]) -> list[dict[str, str]]:
     """The same as entries of the "already has" list, added by code: the second step must not
     depend on the first model having copied them."""

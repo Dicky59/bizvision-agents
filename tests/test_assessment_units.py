@@ -256,3 +256,19 @@ def test_weaker_signals_never_reach_the_models_and_a_detected_feature_looks_as_b
     assert [c["what"] for c in inputs.detected_capabilities(features)] == [
         "A chat widget on the website (Giosg)"
     ]
+
+
+def test_the_report_step_gets_weaker_signals_only_when_there_are_any() -> None:
+    assert (
+        inputs.possible_signals_block([DetectedFeature("chat", "https://x.test/", vendor="g")])
+        is None
+    )
+    features = [
+        DetectedFeature("chat", "https://x.test/a", vendor="a.vendor.test", certainty="possible"),
+        DetectedFeature("tool", "https://x.test/b", vendor="app.vendor.test", certainty="possible"),
+        DetectedFeature("script", "https://x.test/c", vendor="c.vendor.test", certainty="possible"),
+    ]
+    block = inputs.possible_signals_block(features)
+    assert block is not None and block.startswith("<possible_signals>")
+    assert "a.vendor.test" in block and "app.vendor.test" in block and "c.vendor.test" not in block
+    assert "login page of another provider's app (what it does is not known)" in block

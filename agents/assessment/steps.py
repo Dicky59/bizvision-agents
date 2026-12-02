@@ -73,13 +73,16 @@ async def write_report(
         for c in profile.existing_digital
     ] + inputs.detected_capabilities(features)
     user = "\n\n".join(
-        [
+        block
+        for block in [
             inputs.packages_block(config.packages, language),
             inputs.visitor_block(visitor),
             inputs.json_block("profile", profile.model_dump(exclude={"existing_digital"})),
             inputs.json_block("already_has", already_has),
+            inputs.possible_signals_block(features),
             inputs.site_block(pages),
         ]
+        if block is not None
     )
     readable = False
     last_error: InvalidOutput | None = None
