@@ -45,6 +45,7 @@ def weak(body: str, url: str = PAGE) -> list[tuple[str, str]]:
          "</script>"),
         ("RevDash", '<iframe title="RevDash Chatbot" src="https://mf.revdot.ai/bot?mode=widget">'
          "</iframe>"),
+        ("Leadoo", '<script async src="https://bot.leadoo.com/bot/dynamic.js?company=x"></script>'),
         # held back by a consent tool until the visitor accepts
         ("Tidio", '<script type="text/plain" data-src="https://code.tidio.co/x.js"></script>'),
     ],
@@ -403,3 +404,42 @@ def test_an_address_given_as_a_property_is_one_it_loads() -> None:
         " s.setup({src: '//w.vendor.test/a.js'});</script>"
     )
     assert weak(inline) == [("chat", "w.vendor.test")]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://videobot.vendor.test/embed/x.mjs",
+        "https://widgets.vendor.test/bot/loader.js",
+        "https://widgets.vendor.test/salesbot.js",
+        "https://bot.vendor.test/w.js",
+    ],
+)
+def test_a_script_whose_address_names_a_bot_is_a_possible_chat(address: str) -> None:
+    host = address.split("/")[2]
+    assert weak(f'<script src="{address}"></script>') == [("chat", host)]
+    assert found(f'<script src="{address}"></script>') == []
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://robot.vendor.test/w.js",  # a word of its own
+        "https://widgets.vendor.test/both.js",
+        "https://bottom.vendor.test/w.js",
+        "https://widgets.vendor.test/robots.js",
+    ],
+)
+def test_words_that_merely_contain_bot_are_not_chats(address: str) -> None:
+    host = address.split("/")[2]
+    assert weak(f'<script src="{address}"></script>') == [("script", host)]
+
+
+def test_a_script_that_keeps_bots_out_is_not_a_chat() -> None:
+    html = (
+        '<script id="ct_bot_detector-js" src="https://fd.vendor.test/ct-bot-detector.js"></script>'
+    )
+    assert weak(html) == [("script", "fd.vendor.test")]
+    assert weak('<script src="https://x.vendor.test/antibot/guard.js"></script>') == [
+        ("script", "x.vendor.test")
+    ]

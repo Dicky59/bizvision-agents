@@ -9,7 +9,8 @@ chat only if the account has it, so it is not counted as chat.
 
 Vendor addresses checked against vendor docs or live deployments on 2026-11-30, except
 Varaa.com, for which no documentation was found: it is matched by its domain alone. Oiva,
-RevDash and Zefzhat were added from live sites that the list missed.
+RevDash, Zefzhat and Leadoo (a common Finnish chatbot provider) were added from live sites
+that the list missed.
 
 A list of vendors always lags behind, so there are two weaker signals next to it, both marked
 `certainty="possible"` and never counted as something the company has (`describe` gives None):
@@ -19,7 +20,8 @@ A list of vendors always lags behind, so there are two weaker signals next to it
 - a link to a third-party app's login page (`app.<vendor>/...`, `/login`): "possible tool".
 
 Every other third-party script host that is not a known analytics, consent or CDN service is
-listed (kind `script`) so that the owner can look at it. These entries are for people only: they
+listed (kind `script`) so that the owner can look at it. A script whose host, path or markup
+names a chat or a bot counts as a possible chat. These entries are for people only: they
 never reach a prompt.
 """
 
@@ -66,6 +68,7 @@ _CHAT: tuple[tuple[str, str, str], ...] = (
     ("Oiva", "app.oivasolutions.ai", ""),
     ("RevDash", "mf.revdot.ai", "/bot"),
     ("Zefzhat", "zefzhat-eu.appspot.com", ""),
+    ("Leadoo", "bot.leadoo.com", ""),
 )
 # loader addresses as they appear inside inline snippets; specific enough not to be a mention
 _CHAT_SNIPPETS: tuple[tuple[str, str], ...] = (
@@ -82,6 +85,11 @@ _CHAT_SNIPPETS: tuple[tuple[str, str], ...] = (
 )
 # for vendors not listed: a frame from elsewhere that calls itself a chat
 _CHAT_FRAME = re.compile(r"(?<![a-z])(?:live[\s_-]?)?chat(?:bot)?(?![a-z])")
+# a word that is or ends in "bot" (chatbot, videobot, bot): the name of a conversational widget.
+# Not robot, which is a word of its own, and not bots or both, which do not end in it.
+_BOT = re.compile(r"(?<![a-z])(?!robot)[a-z]*bot(?![a-z])")
+# ... unless the name is about keeping bots out: anti-spam and bot-detection scripts
+_ANTI_BOT = re.compile(r"detect|protect|block|spam|captcha|shield|guard|firewall|antibot")
 UNKNOWN_VENDOR = "unrecognised vendor"
 # Hosts that load analytics, consent tools, fonts, maps, video, payments or libraries. A script
 # from one of them says nothing about chat, so it is neither flagged nor listed.
@@ -377,6 +385,7 @@ def detect(tree: lxml_html.HtmlElement, page_url: str, title: str) -> tuple[Dete
                     named = _words(host, path, element.get("id"), element.get("class"))
                     unlisted_hosts[host] = unlisted_hosts.get(host, False) or bool(
                         _CHAT_FRAME.search(named)
+                        or (_BOT.search(named) and not _ANTI_BOT.search(named))
                     )
             if vendor := _service(page_url, address, _CHAT):
                 add("chat", vendor=vendor)
