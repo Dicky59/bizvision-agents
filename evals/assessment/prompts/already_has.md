@@ -14,9 +14,9 @@ Judge by what the proposal would actually do, not by its name or by what it clai
 
 Also say what each opportunity is about. `touches_number` is the item in `<already_has>` that it builds on, extends, works on the same task as, or repeats, whether that is allowed or not. It is 0 only if no item has to do with the same task. If several do, give the closest one. An allowed new step on an existing tool still touches that item.
 
-Give the evidence for the verdict. Code checks that each quote is really there, so copy exactly and without gaps; leave a quote empty where the verdict needs none.
+Judge every opportunity, each exactly once. For each, give its number, then one or two sentences of reasoning, then `touches_number`, then `repeats_existing` (true only for a violation as defined above), then `already_has_number`: the item it repeats, or 0, then `unfounded_chat` (true only if the opportunity is a chat assistant, by what it would do, and neither (a) nor (b) holds; before saying false for a chat, say in the reason which content or concern carries it and how much of it there is). The verdict must follow from your reasoning.
+
+Then, after the verdict, give its evidence. Code checks that each quote is really there, so copy exactly and without gaps; leave a quote empty where the verdict needs none.
 - `repeats_existing` true: `opportunity_quote` (the words of the opportunity that propose it) and `item_quote` (the words of the listed item).
 - `touches_number` above 0 and no violation: `new_step_quote`, the words of the opportunity that state the new step.
 - `proposes_chat`: true when the opportunity is a chat assistant by what it would do. For a chat that is not unfounded: `content_quote`, copied from `<site>` or `<visitor_concern>`, of the content or concern that carries it.
-
-Judge every opportunity, each exactly once. For each, give its number, then one or two sentences of reasoning, then `touches_number`, then `repeats_existing` (true only for a violation as defined above), then `already_has_number`: the item it repeats, or 0, then `unfounded_chat` (true only if the opportunity is a chat assistant, by what it would do, and neither (a) nor (b) holds; before saying false for a chat, say in the reason which content or concern carries it and how much of it there is). The verdict must follow from your reasoning.

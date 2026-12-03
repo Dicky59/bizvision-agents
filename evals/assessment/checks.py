@@ -90,17 +90,18 @@ class Judgement(BaseModel):
 
     opportunity_number: int
     reason: str
+    # the item it is about, allowed or not: how close a report keeps to what the company has
+    touches_number: int  # 0 when it is about none
+    repeats_existing: bool
+    already_has_number: int  # 0 when it repeats nothing
+    unfounded_chat: bool  # a chat with neither substantial content nor a concern behind it
+    # after the verdicts: asked for before them, the judge left a needed quote empty
     # quotes code verifies; empty where the verdict needs none
     opportunity_quote: str  # what repeats the item
     item_quote: str  # the words of the item it repeats
     new_step_quote: str  # the new step of an allowed extension
     proposes_chat: bool
     content_quote: str  # the site content or concern that carries a chat
-    # the item it is about, allowed or not: how close a report keeps to what the company has
-    touches_number: int  # 0 when it is about none
-    repeats_existing: bool
-    already_has_number: int  # 0 when it repeats nothing
-    unfounded_chat: bool  # a chat with neither substantial content nor a concern behind it
 
 
 class _Verdict(BaseModel):
