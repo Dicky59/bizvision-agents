@@ -72,6 +72,10 @@ def assessment(
         bool,
         typer.Option("--rubric/--no-rubric", help="Run the rubric (advisory) and narrow judges"),
     ] = True,
+    blind: Annotated[
+        bool,
+        typer.Option("--blind", help="No judge runs at all: reports to be rated first"),
+    ] = False,
     file: Annotated[
         Path, typer.Option("--file", help="Real cases (gitignored); synthetic ones are always on")
     ] = snapshots.LOCAL / "cases.yaml",
@@ -108,7 +112,13 @@ def assessment(
         f"Budget EUR {budget_eur:.2f}.",
     ]
     typer.echo("\n".join(header))
-    low, high = runs * assessment_runner.TYPICAL_RUN_EUR, runs * assessment_runner.HIGH_RUN_EUR
+    if blind:
+        header.append("Blind: no judge runs.")
+        typer.echo(header[-1])
+        rates = (assessment_runner.TYPICAL_BLIND_EUR, assessment_runner.HIGH_BLIND_EUR)
+    else:
+        rates = (assessment_runner.TYPICAL_RUN_EUR, assessment_runner.HIGH_RUN_EUR)
+    low, high = runs * rates[0], runs * rates[1]
     typer.echo(f"Estimated cost: EUR {low:.2f} to {high:.2f}")
     if high > budget_eur:
         typer.secho("The budget may end the run early.", fg=typer.colors.YELLOW)
@@ -140,6 +150,7 @@ def assessment(
             repeats=repeats,
             budget_eur=budget_eur,
             rubric=rubric,
+            blind=blind,
             on_record=save,
         )
 
@@ -171,7 +182,8 @@ def judge_run(
     ] = None,
     runs: Annotated[Path, typer.Option("--runs")] = snapshots.LOCAL / "runs",
 ) -> None:
-    """Run the rubric (advisory) and narrow judges on a saved run, next to the owner's review.yaml.
+    """Run every judge on a saved run, next to the owner's review.yaml. Refuses while a holdout
+    report is unrated.
 
     Spends LLM money. Stops at the first error.
     """
@@ -188,6 +200,11 @@ def judge_run(
             for i in calibration.run_items(directory, cases)
             if i.name in reviews and reviews[i.name].invented_fact is not None
         ]
+        if unrated := calibration.unrated_holdout(directory, reviews):
+            raise ValueError(
+                f"no judge runs before every holdout report has a rating and an invented_fact "
+                f"mark in the review file; missing: {', '.join(unrated)}"
+            )
         bad = calibration.load_known_bad(known_bad) if known_bad.exists() else []
         bad_items = {b.id: calibration.known_bad_item(b, cases) for b in bad}
         for item in [*items, *bad_items.values()]:  # a missing site shows before any spending
@@ -228,6 +245,14 @@ def judge_run(
                     dirs,
                     monthly_budget_eur=capped.limits.monthly_budget_eur,
                 )
+                if item.case.already_has:
+                    results.existing[item.name] = await calibration.existing_item(
+                        llm,
+                        tenant_id,
+                        item,
+                        dirs,
+                        monthly_budget_eur=capped.limits.monthly_budget_eur,
+                    )
             for entry in bad:
                 found = await verdict_for(bad_items[entry.id])
                 results.known_bad += [

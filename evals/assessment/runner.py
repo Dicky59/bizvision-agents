@@ -42,6 +42,9 @@ DEFAULT_BUDGET_EUR = 5.0
 # measured 2026-12-01, one report with its judge; the maximum includes a retried call
 TYPICAL_RUN_EUR = 0.23
 HIGH_RUN_EUR = 0.32
+# a run without judges
+TYPICAL_BLIND_EUR = 0.12
+HIGH_BLIND_EUR = 0.18
 RESERVE_PER_RUN_EUR = 0.45  # a run starts only if this much of the budget is left
 # this many runs in a row with a server or connection error: the service is not working
 MAX_FAILED_IN_A_ROW = 2
@@ -207,6 +210,7 @@ class RunRecord:
 class RunOutcome:
     records: list[RunRecord] = field(default_factory=list)
     stopped: str | None = None
+    blind: bool = False  # no judge ran
     not_run: list[str] = field(default_factory=list)
 
     @property
@@ -248,6 +252,7 @@ async def run_case(
     crawl_seconds: float | None = None,
     judge_model: str = DEFAULT_JUDGE_MODEL,
     rubric: bool = False,
+    blind: bool = False,
 ) -> RunRecord:
     started = time.monotonic()
     assessment_id = await _new_row(sessionmaker, tenant_id, case, site.url)
@@ -269,7 +274,7 @@ async def run_case(
     stored = report or result.insufficient
     shares = inputs.page_shares(site.pages) if site.pages else []
     overlap = None
-    if report is not None:
+    if report is not None and not blind:
         overlap = Overlap(
             len(report.opportunities),
             says_it_builds_on=[
@@ -316,6 +321,7 @@ async def run_case(
         elif not case.already_has:
             overlap.error = "the case lists nothing the company has"
     grade = None
+    rubric = rubric and not blind
     if report is not None and rubric and llm.fatal is None:
         try:
             grade = await judge_report(
@@ -418,13 +424,14 @@ async def run_evals(
     budget_eur: float = DEFAULT_BUDGET_EUR,
     judge_model: str = DEFAULT_JUDGE_MODEL,
     rubric: bool = False,
+    blind: bool = False,
     on_record: Callable[[RunOutcome], None] = lambda outcome: None,
 ) -> RunOutcome:
     """Raises ValueError, before any money is spent, if a site is missing."""
     sites = {case.id: site_for(case, snapshot_dir) for case in cases}
     config = await capped_config(sessionmaker, tenant_id, config, budget_eur)
     planned = run_ids(cases, repeats)
-    outcome = RunOutcome()
+    outcome = RunOutcome(blind=blind)
     failed_in_a_row = 0
     for position, (case, repeat, run_id) in enumerate(planned):
         if outcome.spent_eur + RESERVE_PER_RUN_EUR > budget_eur:
@@ -449,6 +456,7 @@ async def run_evals(
             crawl_seconds=crawl_seconds,
             judge_model=judge_model,
             rubric=rubric,
+            blind=blind,
         )
         outcome.records.append(record)
         failed_in_a_row = failed_in_a_row + 1 if llm.errors else 0

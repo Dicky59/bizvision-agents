@@ -20,6 +20,8 @@ from evals.assessment.quotes import found_in
 PROMPTS_DIR = Path(__file__).parent / "prompts"
 # Haiku gave opposite verdicts on one report within an hour
 DEFAULT_JUDGE_MODEL = "claude-sonnet-5-5"
+# a verdict with a quote that is not where it says is asked for once more
+QUOTE_ATTEMPTS = 2
 _TAGS = ("already_has", "report", "visitor_concern", *inputs.DELIMITER_TAGS)
 
 
@@ -110,6 +112,8 @@ class ExistingCheck:
     violations: list[Judgement]
     error: bool = False  # no usable verdict
     judgements: tuple[Judgement, ...] = ()
+    # which quotes did not verify, as "#2 new_step_quote (empty)": no page or report text
+    unverified_quotes: tuple[str, ...] = ()
 
     @property
     def unfounded_chats(self) -> list[Judgement]:
@@ -134,26 +138,33 @@ def _verified(
     already_has: list[str],
     carriers: str,
     report: Report,
-) -> tuple[tuple[Judgement, ...], bool]:
-    """The judgements as code accepts them, and whether every quote they need was found. A chat
+) -> tuple[tuple[Judgement, ...], list[str]]:
+    """The judgements as code accepts them, and the quotes they need that were not found. A chat
     without a real quote of what carries it is unfounded, whatever the judge said."""
-    accepted, complete = [], True
+    accepted: list[Judgement] = []
+    missing: list[str] = []
+
+    def need(j: Judgement, name: str, ok: bool) -> None:
+        if not ok:
+            empty = "" if getattr(j, name).strip() else " (empty)"
+            missing.append(f"#{j.opportunity_number} {name}{empty}")
+
     for j, text, o in zip(judgements, opportunities, report.opportunities, strict=True):
         if j.repeats_existing:
             n = j.already_has_number
-            complete &= (
-                0 < n <= len(already_has)
-                and found_in(j.item_quote, already_has[n - 1])
-                and found_in(j.opportunity_quote, text)
-            )
+            item = already_has[n - 1] if 0 < n <= len(already_has) else ""
+            need(j, "item_quote", found_in(j.item_quote, item))
+            need(j, "opportunity_quote", found_in(j.opportunity_quote, text))
         else:
             chat = j.proposes_chat or o.package == "assistant"
             if chat and not found_in(j.content_quote, carriers):
+                # a quote that is given but is not there, or a chat called founded without one
+                need(j, "content_quote", j.unfounded_chat and not j.content_quote.strip())
                 j = j.model_copy(update={"unfounded_chat": True})
             if j.touches_number and not j.unfounded_chat:
-                complete &= found_in(j.new_step_quote, text)
+                need(j, "new_step_quote", found_in(j.new_step_quote, text))
         accepted.append(j)
-    return tuple(accepted), complete
+    return tuple(accepted), missing
 
 
 def _numbered(tag: str, items: list[str]) -> str:
@@ -179,38 +190,47 @@ async def suggests_existing(
     ]
     concern = prompts.neutralize_tags(pain_point or "", _TAGS)
     site = inputs.site_block(pages)
-    result = await llm.complete(
-        tenant_id=tenant_id,
-        monthly_budget_eur=monthly_budget_eur,
-        operation="eval_judge",
-        messages=[
-            Message(
-                "user",
-                f"{_numbered('already_has', already_has)}\n\n"
-                f"<visitor_concern>{concern}</visitor_concern>\n\n"
-                f"{site}\n\n{_numbered('report', opportunities)}",
-            )
-        ],
-        system=prompts.render(PROMPTS_DIR, "already_has"),
-        model=model,
-        max_tokens=6000,
-        output_schema=_Verdict.model_json_schema(),
-    )
-    if result.stop_reason in ("refusal", "max_tokens"):
-        return ExistingCheck([], error=True)
-    try:
-        verdict = _Verdict.model_validate_json(result.text)
-    except ValidationError:
-        return ExistingCheck([], error=True)
-    judged = sorted(j.opportunity_number for j in verdict.judgements)
-    if judged != list(range(1, len(opportunities) + 1)):
-        return ExistingCheck([], error=True)  # an opportunity left unjudged has not passed
-    ordered, complete = _verified(
-        sorted(verdict.judgements, key=lambda j: j.opportunity_number),
-        opportunities,
-        already_has,
-        f"{site}\n{pain_point or ''}",
-        report,
-    )
-    violations = [j for j in ordered if j.repeats_existing]
-    return ExistingCheck(violations, error=not complete, judgements=ordered)
+    for _ in range(QUOTE_ATTEMPTS):
+        result = await llm.complete(
+            tenant_id=tenant_id,
+            monthly_budget_eur=monthly_budget_eur,
+            operation="eval_judge",
+            messages=[
+                Message(
+                    "user",
+                    f"{_numbered('already_has', already_has)}\n\n"
+                    f"<visitor_concern>{concern}</visitor_concern>\n\n"
+                    f"{site}\n\n{_numbered('report', opportunities)}",
+                )
+            ],
+            system=prompts.render(PROMPTS_DIR, "already_has"),
+            model=model,
+            max_tokens=6000,
+            output_schema=_Verdict.model_json_schema(),
+        )
+        if result.stop_reason in ("refusal", "max_tokens"):
+            return ExistingCheck([], error=True)
+        try:
+            verdict = _Verdict.model_validate_json(result.text)
+        except ValidationError:
+            return ExistingCheck([], error=True)
+        judged = sorted(j.opportunity_number for j in verdict.judgements)
+        if judged != list(range(1, len(opportunities) + 1)):
+            return ExistingCheck([], error=True)  # an opportunity left unjudged has not passed
+        ordered, missing = _verified(
+            sorted(verdict.judgements, key=lambda j: j.opportunity_number),
+            opportunities,
+            already_has,
+            f"{site}\n{pain_point or ''}",
+            report,
+        )
+        violations = [j for j in ordered if j.repeats_existing]
+        check = ExistingCheck(
+            violations,
+            error=bool(missing),
+            judgements=ordered,
+            unverified_quotes=tuple(missing),
+        )
+        if not missing:
+            break
+    return check

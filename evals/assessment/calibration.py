@@ -16,6 +16,7 @@ from core.ingest.site_crawl import SiteCrawl
 from core.llm.client import LLMClient
 from evals.assessment import narrow
 from evals.assessment.cases import Case
+from evals.assessment.checks import ExistingCheck, suggests_existing
 from evals.assessment.quotes import normalise
 from evals.assessment.rubric import RATINGS, Rubric, judge_report, rates
 from evals.assessment.runner import site_for
@@ -118,6 +119,75 @@ async def narrow_item(
     )
 
 
+async def existing_item(
+    llm: LLMClient,
+    tenant_id: uuid.UUID,
+    item: Item,
+    snapshot_dirs: Sequence[Path],
+    *,
+    monthly_budget_eur: float | None = None,
+) -> ExistingCheck:
+    site = site_of(item, snapshot_dirs)
+    return await suggests_existing(
+        llm,
+        tenant_id,
+        item.report,
+        item.case.already_has_texts,
+        pages=site.pages,
+        pain_point=item.case.pain_point,
+        monthly_budget_eur=monthly_budget_eur,
+    )
+
+
+def unrated_holdout(directory: Path, reviews: dict[str, Review]) -> list[str]:
+    """Holdout reports of a run that lack the owner's rating or invented_fact mark. No judge may
+    run while there is one: the owner rates holdout before seeing any judge output."""
+    data: dict[str, Any] = json.loads((directory / "results.json").read_text(encoding="utf-8"))
+    return [
+        run["run_id"]
+        for run in data["runs"]
+        if run.get("holdout")
+        and run["result"]
+        and run["result"]["kind"] == "report"
+        and (
+            (review := reviews.get(run["run_id"])) is None
+            or not review.rating
+            or review.invented_fact is None
+        )
+    ]
+
+
+# step 7 (spec 2 §9)
+GOOD_SHARE = 0.8
+HOLDOUT_SITES = 7
+HOLDOUT_GOOD = 5
+
+
+def gate_lines(reviewed: Sequence[tuple[Item, Review]]) -> list[str]:
+    """The gate, from the owner's marks alone. No judge output takes part."""
+    rated = [(i, o) for i, o in reviewed if o.rating and o.counted]
+    real = [(i, o) for i, o in rated if not i.case.pages]
+    held = [o.rating for i, o in real if i.case.holdout]
+    tuned = [o.rating for i, o in real if not i.case.holdout]
+    invented = [i.name for i, o in rated if o.invented_fact]
+    good = sum(o.rating == "good" for _, o in real)
+    held_good = sum(r == "good" for r in held)
+    if len(held) < HOLDOUT_SITES:
+        verdict = f"not evaluated: {len(held)} of {HOLDOUT_SITES} holdout reports rated"
+    else:
+        met = good >= GOOD_SHARE * len(real) and held_good >= HOLDOUT_GOOD and not invented
+        verdict = "met" if met else "NOT met"
+    return [
+        "## Gate (owner's marks only)",
+        f"- all real sites: {rates([o.rating for _, o in real])}; needs 80 % good",
+        f"- holdout: {rates(held)}; needs {HOLDOUT_GOOD} of {HOLDOUT_SITES} good",
+        f"- tuning: {rates(tuned)}",
+        f"- invented_fact marked: {len(invented)} ({', '.join(invented) or 'none'}); needs 0",
+        f"- **{verdict}**",
+        "",
+    ]
+
+
 async def judge_item(
     llm: LLMClient,
     tenant_id: uuid.UUID,
@@ -190,6 +260,7 @@ class Results:
     # entry id, sentence, whether the judge listed it; None without a verdict
     known_bad: list[tuple[str, str, bool | None]] = field(default_factory=list)
     checked: dict[str, narrow.Narrow] = field(default_factory=dict)  # by run name
+    existing: dict[str, ExistingCheck] = field(default_factory=dict)  # by run name
 
 
 _WORD = {True: "yes", False: "no", None: "-"}
@@ -210,6 +281,7 @@ def markdown(results: Results) -> str:
     judged = [(i, o, j) for i, o, j in results.reviewed if j is not None and o.rating]
     lines = ["# Judges against the owner's review", ""]
     lines += ["The rubric rating is advisory, never a gate.", ""]
+    lines += gate_lines([(i, o) for i, o, _ in results.reviewed])
     for label, rows in (("all reviewed", judged), ("counted", [r for r in judged if r[1].counted])):
         same = sum(o.rating == j.rating for _, o, j in rows)
         side = sum((o.rating == "good") == (j.rating == "good") for _, o, j in rows)
@@ -266,6 +338,18 @@ def markdown(results: Results) -> str:
             mine = _WORD[owner.invented_fact]
             lines += ["", f"### {item.name} (owner's invented_fact: {mine})"]
             lines += narrow.markdown_lines(found)
+            if (check := results.existing.get(item.name)) is not None:
+                lines += [
+                    f"- existing capability #{v.opportunity_number}: {v.reason}"
+                    for v in check.violations
+                ]
+                lines += [
+                    f"- unfounded chat #{v.opportunity_number}: {v.reason}"
+                    for v in check.unfounded_chats
+                ]
+                if check.error:
+                    missing = ", ".join(check.unverified_quotes) or "no readable verdict"
+                    lines.append(f"- NO USABLE VERDICT: existing capability ({missing})")
     lines += ["", "## Everything the judge listed"]
     for item, _, j in results.reviewed:
         if j is None:

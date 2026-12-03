@@ -480,3 +480,23 @@ async def test_a_repeat_of_something_only_the_owner_saw_is_a_gap_and_not_a_promp
     assert "| gaps |" in summary and "detection gaps (positions)" in summary
     assert "**detection gap** #2: Chat" in run_report.case_markdown(outcome.records[1])
     assert "**detection gap**" not in run_report.case_markdown(outcome.records[0])
+
+
+async def test_a_blind_run_calls_no_judge(
+    sessionmaker: SM, tenant_id: uuid.UUID, tmp_path: Path
+) -> None:
+    provider = ScriptedStops(*report_script("a"))
+    cases = [case("a", already_has=["Lomake"])]
+    outcome = await evaluate(
+        sessionmaker, tenant_id, cases, provider, tmp_path, rubric=True, blind=True
+    )
+    (record,) = outcome.records
+    assert not [c for c in record.calls if c.operation == "eval_judge"]
+    assert record.overlap is None and record.rubric is None and record.narrow is None
+    out = tmp_path / "run"
+    run_report.write(out, outcome)
+    summary = (out / "summary.md").read_text("utf-8")
+    assert "Blind run" in summary and "judge not calibrated" not in summary
+    page = (out / "a.md").read_text("utf-8")
+    for judged in ("## Rubric judge", "## Narrow judges", "## Overlap"):
+        assert judged not in page

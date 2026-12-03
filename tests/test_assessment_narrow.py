@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from agents.assessment.schemas import Report
 from core.llm.budget import BudgetGuard
 from core.llm.client import LLMClient
+from evals.assessment import calibration
 from evals.assessment.cases import Case
 from evals.assessment.checks import suggests_existing
 from evals.assessment.narrow import Narrow, judge_narrow
@@ -19,6 +21,20 @@ from tests.test_assessment_rubric import a_case
 
 SM = async_sessionmaker[AsyncSession]
 NOTICE = "Special category data under GDPR: it needs a lawful basis and safeguards."
+
+
+class ByJudge(ScriptedStops):
+    """Answers by the schema asked for, so a retry gets the same judge's reply. A list of
+    replies is used in order."""
+
+    def __init__(self, replies: dict[str, str | list[str]]) -> None:
+        super().__init__()
+        self.replies = replies
+
+    def _next(self, kind: str, **kw: Any) -> str:
+        self.calls.append({"kind": kind, **kw})
+        reply = self.replies[kw["output_schema"]["title"]]
+        return reply.pop(0) if isinstance(reply, list) else reply
 
 
 async def run(
@@ -45,11 +61,13 @@ async def run(
     ]
     for given in health or []:
         entries[given["opportunity"] - 1] |= given
-    provider = ScriptedStops(
-        json.dumps({"claims": claims or []}),
-        json.dumps({"opportunities": entries}),
-        json.dumps({"pairs": pairs or []}),
-        json.dumps({"errors": errors or []}),
+    provider = ByJudge(
+        {
+            "_Claims": json.dumps({"claims": claims or []}),
+            "_HealthList": json.dumps({"opportunities": entries}),
+            "_Contradictions": json.dumps({"pairs": pairs or []}),
+            "_Errors": json.dumps({"errors": errors or []}),
+        }
     )
     llm = LLMClient(provider, sm, BudgetGuard(sm), 0.92)
     case = case or a_case()
@@ -203,9 +221,12 @@ async def test_a_violation_needs_its_quotes(
 ) -> None:
     data = json.loads(verdict(False, True, False))
     data["judgements"][1] |= change
-    llm = LLMClient(ScriptedStops(json.dumps(data)), sessionmaker, BudgetGuard(sessionmaker), 0.92)
+    llm = LLMClient(
+        ScriptedStops(*[json.dumps(data)] * 2), sessionmaker, BudgetGuard(sessionmaker), 0.92
+    )
     check = await suggests_existing(llm, tenant_id, sample_report(), ["Laskutus"])
     assert check.error != usable and not check.passed
+    assert bool(check.unverified_quotes) != usable
 
 
 @pytest.mark.parametrize(
@@ -216,8 +237,90 @@ async def test_a_chat_is_founded_only_by_a_real_quote(
 ) -> None:
     data = json.loads(verdict(False, False, False))
     data["judgements"][0] |= {"proposes_chat": True, "content_quote": quote}
-    llm = LLMClient(ScriptedStops(json.dumps(data)), sessionmaker, BudgetGuard(sessionmaker), 0.92)
+    llm = LLMClient(
+        ScriptedStops(*[json.dumps(data)] * 2), sessionmaker, BudgetGuard(sessionmaker), 0.92
+    )
     check = await suggests_existing(
         llm, tenant_id, sample_report(), ["Laskutus"], pain_point="Answering repeated questions"
     )
     assert bool(check.unfounded_chats) == unfounded
+
+
+@pytest.mark.parametrize(("second", "usable"), [("good", True), ("bad", False)])
+async def test_a_quote_that_does_not_verify_is_asked_for_once_more(
+    sessionmaker: SM, tenant_id: uuid.UUID, second: str, usable: bool
+) -> None:
+    report = sample_report().model_copy(update={"company_summary": "They use a ledger tool."})
+    good = json.dumps({"claims": [claim("They use a ledger tool.", "", False)]})
+    bad = json.dumps({"claims": [claim("Not in the report.", "", False)]})
+    entries = [
+        {
+            "opportunity": n,
+            "data_worked_on": "x",
+            "processes_health_data": False,
+            "kept_out_quote": "",
+            "notice_quote": "",
+        }
+        for n in range(1, len(report.opportunities) + 1)
+    ]
+    provider = ByJudge(
+        {
+            "_Claims": [bad, good if second == "good" else bad],
+            "_HealthList": json.dumps({"opportunities": entries}),
+            "_Contradictions": '{"pairs": []}',
+            "_Errors": '{"errors": []}',
+        }
+    )
+    llm = LLMClient(provider, sessionmaker, BudgetGuard(sessionmaker), 0.92)
+    case = a_case()
+    got = await judge_narrow(llm, tenant_id, case, report, case.site_pages(), [])
+    assert (got.failed == []) == usable
+    assert len(provider.calls) == 5
+    assert len(got.of("invented_fact")) == int(usable) and len(got.unverified) == int(not usable)
+
+
+async def test_the_existing_check_retries_a_bad_quote(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    good = verdict(False, True, False)
+    data = json.loads(good)
+    data["judgements"][1]["item_quote"] = "not there"
+    provider = ScriptedStops(json.dumps(data), good)
+    llm = LLMClient(provider, sessionmaker, BudgetGuard(sessionmaker), 0.92)
+    check = await suggests_existing(llm, tenant_id, sample_report(), ["Laskutus"])
+    assert not check.error and len(provider.calls) == 2
+
+
+def test_no_judge_runs_while_a_holdout_report_is_unrated(tmp_path: Path) -> None:
+    runs = [
+        {"run_id": "tuned", "holdout": False, "result": {"kind": "report"}},
+        {"run_id": "held", "holdout": True, "result": {"kind": "report"}},
+        {"run_id": "empty", "holdout": True, "result": {"kind": "insufficient"}},
+    ]
+    (tmp_path / "results.json").write_text(json.dumps({"runs": runs}), encoding="utf-8")
+
+    def unrated(rating: str, invented: bool | None) -> list[str]:
+        reviews = {"held": calibration.Review(rating, invented, "", True)}
+        return calibration.unrated_holdout(tmp_path, reviews)
+
+    assert calibration.unrated_holdout(tmp_path, {}) == ["held"]
+    assert unrated("", False) == ["held"] and unrated("good", None) == ["held"]
+    assert unrated("good", False) == []
+
+
+@pytest.mark.parametrize(
+    ("held_good", "invented", "verdict"),
+    [(5, False, "**met**"), (4, False, "NOT met"), (5, True, "NOT met")],
+)
+def test_the_gate_is_the_owners_marks(held_good: int, invented: bool, verdict: str) -> None:
+    real = a_case().model_copy(update={"pages": []})
+    rows = []
+    for n in range(18):
+        held = n < 7
+        case = real.model_copy(update={"holdout": held})
+        good = n < held_good if held else True
+        item = calibration.Item(f"s{n}", case, sample_report())
+        review = calibration.Review("good" if good else "acceptable", invented and n == 0, "", True)
+        rows.append((item, review))
+    assert verdict in "\n".join(calibration.gate_lines(rows))
+    assert "not evaluated" in "\n".join(calibration.gate_lines(rows[7:]))

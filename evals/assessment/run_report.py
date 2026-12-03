@@ -65,7 +65,7 @@ def case_markdown(record: RunRecord) -> str:
         lines += [f"- **{c.mark}** {c.field}: {c.sentence} ({c.why})" for c in g.claims]
         lines += [f"- {w.kind} {w.field}: {w.sentence}" for w in g.weaknesses]
     if record.narrow:
-        lines += ["", "## Narrow judges (for the owner to confirm)"]
+        lines += ["", "## Narrow judges (for the owner to confirm; none of them is a gate)"]
         lines += narrow.markdown_lines(record.narrow)
     if record.result and record.result["kind"] == "report":
         lines += ["", *_report_lines(Report.model_validate(record.result))]
@@ -123,6 +123,8 @@ def summary_markdown(outcome: RunOutcome, header: Sequence[str] = ()) -> str:
         lines += [f"**STOPPED: {outcome.stopped}**", f"Not run: {', '.join(outcome.not_run)}", ""]
     passed = sum(not r.failed_checks for r in records)
     lines.append(f"Checks passed in {passed} of {len(records)} runs.")
+    if outcome.blind:
+        lines.append("**Blind run: no judge has run.** Rate in review.yaml, then `bv evals judge`.")
     graded = [r for r in records if r.rubric]
     for label, synthetic in (("real sites", False), ("synthetic sites", True)):
         if group := [r.rubric for r in graded if r.synthetic == synthetic and r.rubric]:
@@ -134,13 +136,21 @@ def summary_markdown(outcome: RunOutcome, header: Sequence[str] = ()) -> str:
                 f"{invented}/{len(group)}; unsupported claims: {claims}."
             )
     if checked := [r.narrow for r in records if r.narrow]:
-        counts = ", ".join(
-            f"{name} {sum(len(n.of(name)) for n in checked)}" for name in get_args(narrow.JudgeName)
-        )
+
+        def total(name: narrow.JudgeName) -> str:
+            return f"{name} {sum(len(n.of(name)) for n in checked)}"
+
+        names = get_args(narrow.JudgeName)
+        counts = ", ".join(total(n) for n in names if n not in narrow.ADVISORY)
+        advisory = ", ".join(total(n) for n in narrow.ADVISORY)
         failed = sum(len(n.failed) for n in checked)
         lines.append(
-            f"Narrow judges, findings to confirm: {counts}; no verdict: {failed}. "
+            f"Narrow judges, findings to confirm: {counts}; no usable verdict: {failed}. "
             "The gate is the owner's rating and invented_fact mark."
+        )
+        lines.append(
+            f"Advisory lists only: {advisory}. An empty invented_fact list does not mean that "
+            "nothing is invented."
         )
     columns = (
         "run status checks-failed warnings suggestions overlap as-new gaps report-EUR model-s"
@@ -183,7 +193,9 @@ def summary_markdown(outcome: RunOutcome, header: Sequence[str] = ()) -> str:
         )
     judge = sum(r.judge_cost_eur for r in records)
     lines.append(f"- judge EUR {judge:.3f}; whole run EUR {outcome.spent_eur:.2f}")
-    lines += ["", *_overlap_lines(records), "", *_chat_lines(records), ""]
+    if not outcome.blind:
+        lines += ["", *_overlap_lines(records), "", *_chat_lines(records)]
+    lines.append("")
     lines += ["## Warnings by kind"]
     kinds: dict[str, int] = {}
     for r in records:
@@ -278,6 +290,7 @@ def write(directory: Path, outcome: RunOutcome, header: Sequence[str] = ()) -> N
         if cut := [p for p in record.pages if p.cut]:
             put(f"{record.run_id}-cut.txt", "\n\n".join(f"== {p.url}\n{p.cut}" for p in cut))
     results = {
+        "blind": outcome.blind,
         "stopped": outcome.stopped,
         "not_run": outcome.not_run,
         "runs": [r.to_json() for r in outcome.records],

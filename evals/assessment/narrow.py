@@ -8,7 +8,7 @@ here can see."""
 import logging
 import re
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal
 
 from pydantic import BaseModel, ValidationError
@@ -21,7 +21,7 @@ from core.ingest.site_crawl import SitePage
 from core.llm.client import LLMClient
 from core.llm.types import Message
 from evals.assessment.cases import Case
-from evals.assessment.checks import DEFAULT_JUDGE_MODEL, PROMPTS_DIR
+from evals.assessment.checks import DEFAULT_JUDGE_MODEL, PROMPTS_DIR, QUOTE_ATTEMPTS
 from evals.assessment.quotes import found_in
 from evals.assessment.report_checks import report_fields
 
@@ -34,6 +34,8 @@ log = logging.getLogger(__name__)
 _ELLIPSIS = re.compile(r"\.\.\.|…")
 
 JudgeName = Literal["invented_fact", "health_data", "consistency", "proofreading"]
+# lists to read, whose recall (invented_fact) or precision (proofreading) is not established
+ADVISORY: tuple[JudgeName, ...] = ("invented_fact", "proofreading")
 
 
 class Finding(BaseModel):
@@ -156,7 +158,9 @@ def _sources(case: Case, pages: Sequence[SitePage], features: Sequence[DetectedF
     )
 
 
-def _add_claims(out: Narrow, report: Report, sources: str, verdict: _Claims) -> None:
+def _add_claims(out: Narrow, report: Report, sources: str, verdict: _Claims) -> bool:
+    """Each `_add_*` returns whether every quote the judge gave is where it says."""
+    verified = True
     fields = dict(report_fields(report))
     whole = "\n".join(fields.values())
     for c in verdict.claims:
@@ -169,15 +173,23 @@ def _add_claims(out: Narrow, report: Report, sources: str, verdict: _Claims) -> 
             continue
         why = c.why
         if c.supported:
+            verified = False
             why = f"the source quoted for it is not in the sources: '{c.source_quote}'. {why}"
+        found = found_in(c.report_quote, fields.get(c.field) or whole)
+        verified &= found
         out.add(
             Finding(judge="invented_fact", where=c.field, quote=c.report_quote, why=why),
-            verified=found_in(c.report_quote, fields.get(c.field) or whole),
+            verified=found,
         )
+    return verified
 
 
-def _add_health(out: Narrow, case: Case, report: Report, verdict: _HealthList) -> None:
+def _add_health(out: Narrow, case: Case, report: Report, verdict: _HealthList) -> bool:
+    verified = True
     for entry, o in zip(verdict.opportunities, report.opportunities, strict=True):
+        for quote in (entry.kept_out_quote, entry.notice_quote):
+            if quote.strip() and not found_in(quote, o.how_ai_helps):
+                verified = False
         enforced = case.industry == "health" and o.package in HEALTH_PACKAGES
         if not enforced:
             if not entry.processes_health_data:
@@ -201,9 +213,11 @@ def _add_health(out: Narrow, case: Case, report: Report, verdict: _HealthList) -
             ),
             verified=True,
         )
+    return verified
 
 
-def _add_contradictions(out: Narrow, report: Report, verdict: _Contradictions) -> None:
+def _add_contradictions(out: Narrow, report: Report, verdict: _Contradictions) -> bool:
+    verified = True
     sections = {
         "where to start": report.where_to_start.reason,
         "pain point note": report.pain_point_note,
@@ -214,6 +228,10 @@ def _add_contradictions(out: Narrow, report: Report, verdict: _Contradictions) -
         n = p.opportunity
         o = report.opportunities[n - 1] if 0 < n <= len(report.opportunities) else None
         text = f"{o.process_name}\n{o.why_time_consuming}\n{o.how_ai_helps}" if o else ""
+        found = found_in(p.section_quote, sections[p.section]) and found_in(
+            p.opportunity_quote, text
+        )
+        verified &= found
         out.add(
             Finding(
                 judge="consistency",
@@ -221,16 +239,20 @@ def _add_contradictions(out: Narrow, report: Report, verdict: _Contradictions) -
                 quote=p.section_quote,
                 why=f"against '{p.opportunity_quote}': {p.why}",
             ),
-            verified=found_in(p.section_quote, sections[p.section])
-            and found_in(p.opportunity_quote, text),
+            verified=found,
         )
+    return verified
 
 
-def _add_errors(out: Narrow, report: Report, verdict: _Errors) -> None:
+def _add_errors(out: Narrow, report: Report, verdict: _Errors) -> bool:
+    verified = True
     prose = "\n".join(text for _, text in report_fields(report))
     for e in verdict.errors:
         if e.wrong.strip() == e.correct.strip():
             continue
+        # case matters in a correction, so the wrong form is matched as written
+        found = found_in(e.sentence, prose) and e.wrong in e.sentence and e.wrong in prose
+        verified &= found
         out.add(
             Finding(
                 judge="proofreading",
@@ -238,9 +260,33 @@ def _add_errors(out: Narrow, report: Report, verdict: _Errors) -> None:
                 quote=e.sentence,
                 why=f"'{e.wrong}' should be '{e.correct}'",
             ),
-            # case matters in a correction, so the wrong form is matched as written
-            verified=found_in(e.sentence, prose) and e.wrong in e.sentence and e.wrong in prose,
+            verified=found,
         )
+    return verified
+
+
+async def _judged[T: BaseModel](
+    out: Narrow,
+    name: JudgeName,
+    ask: Callable[[], Awaitable[T | None]],
+    add: Callable[[Narrow, T], bool],
+) -> None:
+    """One judge into `out`. If the retry's quotes do not verify either, its findings are still
+    listed but the judge is named as having no usable verdict."""
+    result, verified = Narrow(), False
+    for attempt in range(1, QUOTE_ATTEMPTS + 1):
+        verdict = await ask()
+        if verdict is None:
+            break
+        result = Narrow()
+        verified = add(result, verdict)
+        if verified:
+            break
+        log.warning("%s: a quote did not verify (attempt %d)", name, attempt)
+    out.findings += result.findings
+    out.unverified += result.unverified
+    if not verified:
+        out.failed.append(name)
 
 
 async def judge_narrow(
@@ -257,49 +303,67 @@ async def judge_narrow(
     out = Narrow()
     block = report_block(report)
     sources = _sources(case, pages, features)
-    kwargs = {"model": model, "monthly_budget_eur": monthly_budget_eur}
-
-    claims = await _ask(llm, tenant_id, "invented_fact", f"{sources}\n\n{block}", _Claims, **kwargs)
-    if claims is None:
-        out.failed.append("invented_fact")
-    else:
-        _add_claims(out, report, sources, claims)
 
     numbers = list(range(1, len(report.opportunities) + 1))
     industry = inputs.visitor_block(inputs.Visitor(case.industry, case.company_size, None))
-    health = await _ask(
-        llm,
-        tenant_id,
-        "health_data",
-        f"{industry}\n\n{block}",
-        _HealthList,
-        complete=lambda v: [e.opportunity for e in v.opportunities] == numbers,
-        **kwargs,
+
+    def ask[T: BaseModel](
+        prompt: str,
+        message: str,
+        schema: type[T],
+        complete: Callable[[T], bool] = lambda verdict: True,
+    ) -> Callable[[], Awaitable[T | None]]:
+        return lambda: _ask(
+            llm,
+            tenant_id,
+            prompt,
+            message,
+            schema,
+            model=model,
+            monthly_budget_eur=monthly_budget_eur,
+            complete=complete,
+        )
+
+    await _judged(
+        out,
+        "invented_fact",
+        ask("invented_fact", f"{sources}\n\n{block}", _Claims),
+        lambda o, v: _add_claims(o, report, sources, v),
     )
-    if health is None:
-        out.failed.append("health_data")
-    else:
-        _add_health(out, case, report, health)
-
-    pairs = await _ask(llm, tenant_id, "consistency", block, _Contradictions, **kwargs)
-    if pairs is None:
-        out.failed.append("consistency")
-    else:
-        _add_contradictions(out, report, pairs)
-
-    errors = await _ask(llm, tenant_id, "proofreading", block, _Errors, **kwargs)
-    if errors is None:
-        out.failed.append("proofreading")
-    else:
-        _add_errors(out, report, errors)
+    await _judged(
+        out,
+        "health_data",
+        ask(
+            "health_data",
+            f"{industry}\n\n{block}",
+            _HealthList,
+            lambda v: [e.opportunity for e in v.opportunities] == numbers,
+        ),
+        lambda o, v: _add_health(o, case, report, v),
+    )
+    await _judged(
+        out,
+        "consistency",
+        ask("consistency", block, _Contradictions),
+        lambda o, v: _add_contradictions(o, report, v),
+    )
+    await _judged(
+        out,
+        "proofreading",
+        ask("proofreading", block, _Errors),
+        lambda o, v: _add_errors(o, report, v),
+    )
     return out
 
 
 def markdown_lines(result: Narrow) -> list[str]:
-    lines = [f"- {f.judge} {f.where}: {f.quote} ({f.why})" for f in result.findings]
+    def label(name: JudgeName) -> str:
+        return f"{name} (advisory)" if name in ADVISORY else name
+
+    lines = [f"- {label(f.judge)} {f.where}: {f.quote} ({f.why})" for f in result.findings]
     lines += [
-        f"- unverified {f.judge} {f.where} (quote not found): {f.quote} ({f.why})"
+        f"- unverified {label(f.judge)} {f.where} (quote not found): {f.quote} ({f.why})"
         for f in result.unverified
     ]
-    lines += [f"- NO VERDICT: {name}" for name in result.failed]
+    lines += [f"- NO USABLE VERDICT: {label(name)}" for name in result.failed]
     return lines or ["- nothing found"]
