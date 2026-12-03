@@ -49,6 +49,7 @@ class Narrow(BaseModel):
     findings: list[Finding] = []
     unverified: list[Finding] = []  # the judge's quote is not where it says
     failed: list[JudgeName] = []  # no usable verdict: not the same as nothing found
+    skipped: list[JudgeName] = []  # switched off: nor is this
 
     def of(self, judge: JudgeName) -> list[Finding]:
         return [f for f in self.findings if f.judge == judge]
@@ -299,8 +300,9 @@ async def judge_narrow(
     *,
     model: str = DEFAULT_JUDGE_MODEL,
     monthly_budget_eur: float | None = None,
+    invented_fact: bool = True,
 ) -> Narrow:
-    out = Narrow()
+    out = Narrow() if invented_fact else Narrow(skipped=["invented_fact"])
     block = report_block(report)
     sources = _sources(case, pages, features)
 
@@ -324,12 +326,13 @@ async def judge_narrow(
             complete=complete,
         )
 
-    await _judged(
-        out,
-        "invented_fact",
-        ask("invented_fact", f"{sources}\n\n{block}", _Claims),
-        lambda o, v: _add_claims(o, report, sources, v),
-    )
+    if invented_fact:
+        await _judged(
+            out,
+            "invented_fact",
+            ask("invented_fact", f"{sources}\n\n{block}", _Claims),
+            lambda o, v: _add_claims(o, report, sources, v),
+        )
     await _judged(
         out,
         "health_data",
@@ -366,4 +369,5 @@ def markdown_lines(result: Narrow) -> list[str]:
         for f in result.unverified
     ]
     lines += [f"- NO USABLE VERDICT: {label(name)}" for name in result.failed]
-    return lines or ["- nothing found"]
+    lines = lines or ["- nothing found"]
+    return lines + [f"- not run: {name}" for name in result.skipped]

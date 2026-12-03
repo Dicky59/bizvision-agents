@@ -14,7 +14,8 @@ from core.llm.client import LLMClient
 from evals.assessment import calibration
 from evals.assessment.cases import Case
 from evals.assessment.checks import suggests_existing
-from evals.assessment.narrow import Narrow, judge_narrow
+from evals.assessment.narrow import Narrow, judge_narrow, markdown_lines
+from evals.assessment.report_checks import check_result
 from tests.assessment_helpers import ScriptedStops
 from tests.test_assessment_evals import sample_report, verdict
 from tests.test_assessment_rubric import a_case
@@ -324,3 +325,52 @@ def test_the_gate_is_the_owners_marks(held_good: int, invented: bool, verdict: s
         rows.append((item, review))
     assert verdict in "\n".join(calibration.gate_lines(rows))
     assert "not evaluated" in "\n".join(calibration.gate_lines(rows[7:]))
+
+
+async def test_invented_fact_can_be_switched_off(sessionmaker: SM, tenant_id: uuid.UUID) -> None:
+    report = sample_report()
+    entries = [
+        {
+            "opportunity": n,
+            "data_worked_on": "x",
+            "processes_health_data": False,
+            "kept_out_quote": "",
+            "notice_quote": "",
+        }
+        for n in range(1, len(report.opportunities) + 1)
+    ]
+    provider = ByJudge(
+        {
+            "_HealthList": json.dumps({"opportunities": entries}),
+            "_Contradictions": '{"pairs": []}',
+            "_Errors": '{"errors": []}',
+        }
+    )
+    llm = LLMClient(provider, sessionmaker, BudgetGuard(sessionmaker), 0.92)
+    case = a_case()
+    got = await judge_narrow(
+        llm, tenant_id, case, report, case.site_pages(), [], invented_fact=False
+    )
+    assert len(provider.calls) == 3 and got.skipped == ["invented_fact"] and not got.failed
+    assert "- not run: invented_fact" in markdown_lines(got)
+
+
+def test_without_the_rubric_the_gate_and_narrow_lists_remain() -> None:
+    item = calibration.Item("a", a_case(), sample_report())
+    owner = calibration.Review("good", False, "", True)
+    results = calibration.Results([(item, owner, None)], rubric=False)
+    results.checked["a"] = Narrow(skipped=["invented_fact"])
+    text = calibration.markdown(results)
+    assert "## Gate" in text and "not run: invented_fact" in text
+    assert "Rubric judge: not run." in text and "Disagreements" not in text
+
+
+@pytest.mark.parametrize(("chats", "passed"), [(0, True), (1, True), (2, False)])
+def test_one_assistant_at_most_and_nothing_is_deleted(chats: int, passed: bool) -> None:
+    report = sample_report()
+    for n, o in enumerate(report.opportunities):
+        o.package = "assistant" if n < chats else "custom"
+    case = a_case()
+    checks = check_result(case, "ready", None, report, case.site_pages())
+    (check,) = [c for c in checks if c.name == "one assistant at most"]
+    assert check.passed == passed and len(report.opportunities) == 3

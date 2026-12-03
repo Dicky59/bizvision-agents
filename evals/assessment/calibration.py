@@ -106,6 +106,7 @@ async def narrow_item(
     snapshot_dirs: Sequence[Path],
     *,
     monthly_budget_eur: float | None = None,
+    invented_fact: bool = True,
 ) -> narrow.Narrow:
     site = site_of(item, snapshot_dirs)
     return await narrow.judge_narrow(
@@ -116,6 +117,7 @@ async def narrow_item(
         site.pages,
         site.features,
         monthly_budget_eur=monthly_budget_eur,
+        invented_fact=invented_fact,
     )
 
 
@@ -261,6 +263,7 @@ class Results:
     known_bad: list[tuple[str, str, bool | None]] = field(default_factory=list)
     checked: dict[str, narrow.Narrow] = field(default_factory=dict)  # by run name
     existing: dict[str, ExistingCheck] = field(default_factory=dict)  # by run name
+    rubric: bool = True  # False: switched off, so there is nothing of its to compare
 
 
 _WORD = {True: "yes", False: "no", None: "-"}
@@ -277,11 +280,9 @@ def _judge(rubric: Rubric, mark: str) -> bool:
     return any(c.mark == mark for c in rubric.claims)
 
 
-def markdown(results: Results) -> str:
+def _rubric_comparison(results: Results) -> list[str]:
     judged = [(i, o, j) for i, o, j in results.reviewed if j is not None and o.rating]
-    lines = ["# Judges against the owner's review", ""]
-    lines += ["The rubric rating is advisory, never a gate.", ""]
-    lines += gate_lines([(i, o) for i, o, _ in results.reviewed])
+    lines: list[str] = ["The rubric rating is advisory, never a gate.", ""]
     for label, rows in (("all reviewed", judged), ("counted", [r for r in judged if r[1].counted])):
         same = sum(o.rating == j.rating for _, o, j in rows)
         side = sum((o.rating == "good") == (j.rating == "good") for _, o, j in rows)
@@ -330,6 +331,11 @@ def markdown(results: Results) -> str:
             f"- {'listed' if c else 'no verdict' if c is None else '**MISSED**'}: {name}: {text}"
             for name, text, c in results.known_bad
         ]
+    return lines
+
+
+def _narrow_lines(results: Results) -> list[str]:
+    lines: list[str] = []
     if results.checked:
         lines += ["", "## Narrow judges (for the owner to confirm)"]
         for item, owner, _ in results.reviewed:
@@ -350,6 +356,19 @@ def markdown(results: Results) -> str:
                 if check.error:
                     missing = ", ".join(check.unverified_quotes) or "no readable verdict"
                     lines.append(f"- NO USABLE VERDICT: existing capability ({missing})")
+    return lines
+
+
+def markdown(results: Results) -> str:
+    lines = ["# Judges against the owner's review", ""]
+    lines += gate_lines([(i, o) for i, o, _ in results.reviewed])
+    if results.rubric:
+        lines += _rubric_comparison(results)
+    else:
+        lines.append("Rubric judge: not run.")
+    lines += _narrow_lines(results)
+    if not results.rubric:
+        return "\n".join(lines) + "\n"
     lines += ["", "## Everything the judge listed"]
     for item, _, j in results.reviewed:
         if j is None:

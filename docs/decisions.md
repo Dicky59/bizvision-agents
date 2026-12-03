@@ -462,3 +462,7 @@ Sonnet used the formal plural in Finnish reports despite a rule asking for the i
 - **Quote retry:** one, then no usable verdict. **Open:** the existing-capability check still had no usable verdict on 3 of 5 reports after the retry. Cause, found once the check recorded which quote failed: the quote for an allowed extension was asked for before the verdict and left empty. The quotes now come after the verdict; the three affected reports then verified on the first attempt (one run each).
 - **Judge cost per report (5 tuning reports):** invented_fact EUR 0.073, existing capability 0.063, rubric 0.062, health 0.011, proofreading 0.008, consistency 0.007; together 0.22.
 
+### Before step 7 (2026-12-03)
+- **invented_fact and the rubric are not run in step 7** (`bv evals judge --no-invented-fact --no-rubric`). The code stays. The known-bad set belongs to the rubric and is off with it.
+- **At most one `assistant` suggestion per report:** the product is one assistant per site. Prompt rule and an automatic check; code deletes nothing.
+- **Open, after step 7, not before:** review chat detection properly. A fourth chat widget was missed, and in production a miss means proposing a chat to a company that has one. The detector is not touched before step 7: the site that showed it is holdout.

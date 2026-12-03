@@ -181,6 +181,14 @@ def judge_run(
         typer.Option("--snapshots", help="Tried in order until one matches the run's pages"),
     ] = None,
     runs: Annotated[Path, typer.Option("--runs")] = snapshots.LOCAL / "runs",
+    rubric: Annotated[
+        bool,
+        typer.Option("--rubric/--no-rubric", help="The advisory rubric, and the known-bad set"),
+    ] = True,
+    invented_fact: Annotated[
+        bool,
+        typer.Option("--invented-fact/--no-invented-fact", help="The invented_fact list"),
+    ] = True,
 ) -> None:
     """Run every judge on a saved run, next to the owner's review.yaml. Refuses while a holdout
     report is unrated.
@@ -205,7 +213,8 @@ def judge_run(
                 f"no judge runs before every holdout report has a rating and an invented_fact "
                 f"mark in the review file; missing: {', '.join(unrated)}"
             )
-        bad = calibration.load_known_bad(known_bad) if known_bad.exists() else []
+        # the known-bad sentences are the rubric's
+        bad = calibration.load_known_bad(known_bad) if rubric and known_bad.exists() else []
         bad_items = {b.id: calibration.known_bad_item(b, cases) for b in bad}
         for item in [*items, *bad_items.values()]:  # a missing site shows before any spending
             calibration.site_of(item, dirs)
@@ -219,7 +228,7 @@ def judge_run(
         llm = assessment_runner.MeteredLLM(
             deps.DEPS.make_eval_llm(sessionmaker), get_settings().eur_per_usd
         )
-        results = calibration.Results()
+        results = calibration.Results(rubric=rubric)
         verdicts: dict[tuple[str, str], Any] = {}
 
         async def verdict_for(item: calibration.Item) -> Any:
@@ -237,13 +246,15 @@ def judge_run(
 
         try:
             for item in items:
-                results.reviewed.append((item, reviews[item.name], await verdict_for(item)))
+                grade = await verdict_for(item) if rubric else None
+                results.reviewed.append((item, reviews[item.name], grade))
                 results.checked[item.name] = await calibration.narrow_item(
                     llm,
                     tenant_id,
                     item,
                     dirs,
                     monthly_budget_eur=capped.limits.monthly_budget_eur,
+                    invented_fact=invented_fact,
                 )
                 if item.case.already_has:
                     results.existing[item.name] = await calibration.existing_item(
@@ -253,6 +264,7 @@ def judge_run(
                         dirs,
                         monthly_budget_eur=capped.limits.monthly_budget_eur,
                     )
+                typer.echo(f"  checked {item.name}  (EUR {llm.cost(judge=True):.2f} so far)")
             for entry in bad:
                 found = await verdict_for(bad_items[entry.id])
                 results.known_bad += [

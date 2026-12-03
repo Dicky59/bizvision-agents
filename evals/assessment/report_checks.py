@@ -94,6 +94,11 @@ def check_result(
         return checks
     count = len(result.opportunities)
     checks.append(Check("3-5 suggestions", 3 <= count <= 5, str(count)))
+    # one product per site; reported only: nothing deletes a suggestion
+    chats = [n for n, o in enumerate(result.opportunities, 1) if o.package == "assistant"]
+    checks.append(
+        Check("one assistant at most", len(chats) <= 1, ", ".join(f"#{n}" for n in chats))
+    )
     crawled = {p.url for p in pages}
     stray = [u for o in result.opportunities for u in o.evidence_urls if u not in crawled]
     no_evidence = [n for n, o in enumerate(result.opportunities, 1) if not o.evidence_urls]

@@ -261,3 +261,27 @@ every request for a tenant that has it stored fails after a rollback past that c
 a rollback, store the config without the block (a copy of the tenant YAML with `assessment:`
 removed, then `bvx tenants create <slug> --config <copy>`). Tenants that never had the block are
 not affected.
+
+## Backlog
+
+### Alert when Anthropic stops answering (proposed 2026-12-03, not built)
+Credit ran out during development with nothing but a failing request to show it. The same would
+stop the production chatbot silently.
+
+- **What triggers it:** an Anthropic error that a visitor cannot fix: credit or billing, the
+  organisation's spend limit, authentication, or a rate limit that is still there after our
+  retries. Credit exhaustion arrives as HTTP 400 `invalid_request_error` with "credit balance is
+  too low" in the message, so the status code alone does not find it. Check the other messages
+  against the API's error documentation when building.
+- **Where:** one hook where `core/llm` makes the call (completions and streams), so every product
+  is covered. API process only, not CLI or eval runs.
+- **Mail:** through `core/notify` (Resend) to an operator address from an environment variable.
+  Error type, status, request id, time and tenant id only: no message content, no provider
+  message text (rule on personal data).
+- **At most one per hour**, for all error kinds together, counted from the database so that a
+  restart or a deploy does not send it again. The next mail says how many failures were held back.
+- **Never in the way:** sent in the background; a failure to send is logged and does not change
+  the reply to the visitor.
+- **Limits:** it fires only when somebody uses the service, so a quiet night shows nothing; a
+  scheduled test call would close that, at a small cost. Auto-reload and the monthly limit do not
+  replace it.
