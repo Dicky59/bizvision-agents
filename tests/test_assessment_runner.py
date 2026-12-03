@@ -153,7 +153,9 @@ async def test_a_run_records_costs_and_leaves_the_crawl_cache_alone(
 ) -> None:
     host = f"{uuid.uuid4().hex}"
     real = real_case(tmp_path, host)
-    provider = ScriptedStops(*report_script(host), verdict(False, True, False))
+    provider = ScriptedStops(
+        *report_script(host), verdict(False, True, False, item="Verkkoajanvaraus")
+    )
     real = real.model_copy(
         update={"already_has": [AlreadyHas(text="Verkkoajanvaraus")], "expectations": ["E"]}
     )
@@ -190,7 +192,7 @@ async def test_chat_suggestions_are_counted_over_repeats(
     provider = ScriptedStops(
         profile_json(base),
         opportunities_json(with_chat, base=base),
-        verdict(True, False, False),
+        verdict(True, False, False, item="Lomake"),
         *report_script("a"),
         verdict(False, False, False),
     )
@@ -400,7 +402,7 @@ async def test_the_run_folder(sessionmaker: SM, tenant_id: uuid.UUID, tmp_path: 
     long = "Pitkä rivi. " * 900  # 10 800 characters: five such pages pass the page budget
     big = [{"url": f"https://a.test/{n}", "title": "t", "text": f"{n} {long}"} for n in range(5)]
     big += [{"url": p.url, "title": p.title, "text": p.text} for p in pages("https://a.test")]
-    provider = ScriptedStops(*report_script("a"), verdict(False, True, False))
+    provider = ScriptedStops(*report_script("a"), verdict(False, True, False, item="Lomake"))
     cases = [case("a", pages=big, already_has=["Lomake"], expectations=["Ei chattia"])]
     outcome = await evaluate(sessionmaker, tenant_id, cases, provider, tmp_path)
     out = tmp_path / "run"
@@ -462,9 +464,9 @@ async def test_a_repeat_of_something_only_the_owner_saw_is_a_gap_and_not_a_promp
     unseen = case("b", already_has=[{"text": "Chat", "source": "owner_browser"}])
     provider = ScriptedStops(
         *report_script("a"),
-        verdict(False, True, False),
+        verdict(False, True, False, item="Lomake"),
         *report_script("b"),
-        verdict(False, True, False),
+        verdict(False, True, False, item="Chat"),
     )
     outcome = await evaluate(sessionmaker, tenant_id, [seen, unseen], provider, tmp_path)
     first, second = (r.overlap for r in outcome.records)

@@ -14,8 +14,10 @@ from agents.assessment import inputs
 from agents.assessment.schemas import Report
 from core.ingest.site_crawl import SiteCrawl
 from core.llm.client import LLMClient
+from evals.assessment import narrow
 from evals.assessment.cases import Case
-from evals.assessment.rubric import RATINGS, Rubric, judge_report, normalise, rates
+from evals.assessment.quotes import normalise
+from evals.assessment.rubric import RATINGS, Rubric, judge_report, rates
 from evals.assessment.runner import site_for
 
 NOT_COUNTED = "NOT COUNTED"  # at the start of the owner's note: judged, left out of the rates
@@ -96,6 +98,26 @@ def site_of(item: Item, snapshot_dirs: Sequence[Path]) -> SiteCrawl:
     raise ValueError(f"{item.name}: no snapshot matches the pages the report was written from")
 
 
+async def narrow_item(
+    llm: LLMClient,
+    tenant_id: uuid.UUID,
+    item: Item,
+    snapshot_dirs: Sequence[Path],
+    *,
+    monthly_budget_eur: float | None = None,
+) -> narrow.Narrow:
+    site = site_of(item, snapshot_dirs)
+    return await narrow.judge_narrow(
+        llm,
+        tenant_id,
+        item.case,
+        item.report,
+        site.pages,
+        site.features,
+        monthly_budget_eur=monthly_budget_eur,
+    )
+
+
 async def judge_item(
     llm: LLMClient,
     tenant_id: uuid.UUID,
@@ -167,6 +189,7 @@ class Results:
     reviewed: list[tuple[Item, Review, Rubric | None]] = field(default_factory=list)
     # entry id, sentence, whether the judge listed it; None without a verdict
     known_bad: list[tuple[str, str, bool | None]] = field(default_factory=list)
+    checked: dict[str, narrow.Narrow] = field(default_factory=dict)  # by run name
 
 
 _WORD = {True: "yes", False: "no", None: "-"}
@@ -185,7 +208,8 @@ def _judge(rubric: Rubric, mark: str) -> bool:
 
 def markdown(results: Results) -> str:
     judged = [(i, o, j) for i, o, j in results.reviewed if j is not None and o.rating]
-    lines = ["# Rubric judge against the owner's review", ""]
+    lines = ["# Judges against the owner's review", ""]
+    lines += ["The rubric rating is advisory, never a gate.", ""]
     for label, rows in (("all reviewed", judged), ("counted", [r for r in judged if r[1].counted])):
         same = sum(o.rating == j.rating for _, o, j in rows)
         side = sum((o.rating == "good") == (j.rating == "good") for _, o, j in rows)
@@ -201,7 +225,7 @@ def markdown(results: Results) -> str:
     lines += [
         f"- counted real sites, owner: {rates([o.rating for o, _ in real])}",
         f"- counted real sites, judge: {rates([j.rating for _, j in real])}",
-        f"- judge, gate 0 invented_fact: {len(invented)} reports with one "
+        f"- judge, invented_fact: {len(invented)} reports with one "
         f"({', '.join(invented) or 'none'}); unsupported claims in the run: {claims}",
         f"- no usable verdict: {sum(j is None for _, _, j in results.reviewed)}",
         "",
@@ -234,6 +258,14 @@ def markdown(results: Results) -> str:
             f"- {'listed' if c else 'no verdict' if c is None else '**MISSED**'}: {name}: {text}"
             for name, text, c in results.known_bad
         ]
+    if results.checked:
+        lines += ["", "## Narrow judges (for the owner to confirm)"]
+        for item, owner, _ in results.reviewed:
+            if (found := results.checked.get(item.name)) is None:
+                continue
+            mine = _WORD[owner.invented_fact]
+            lines += ["", f"### {item.name} (owner's invented_fact: {mine})"]
+            lines += narrow.markdown_lines(found)
     lines += ["", "## Everything the judge listed"]
     for item, _, j in results.reviewed:
         if j is None:

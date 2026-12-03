@@ -58,13 +58,18 @@ async def judge(sm: SM, tid: uuid.UUID, script: object, already: list[str]):
     return await suggests_existing(llm, tid, sample_report(), already), provider
 
 
-def verdict(*repeats: bool) -> str:
+def verdict(*repeats: bool, item: str = "Laskutus") -> str:
     return json.dumps(
         {
             "judgements": [
                 {
                     "opportunity_number": n,
                     "reason": "x",
+                    "opportunity_quote": f"Mahdollisuus {n}" if r else "",
+                    "item_quote": item if r else "",
+                    "new_step_quote": f"Mahdollisuus {n}" if not r and n == 3 else "",
+                    "proposes_chat": False,
+                    "content_quote": "",
                     "touches_number": 1 if r or n == 3 else 0,
                     "repeats_existing": r,
                     "already_has_number": 1 if r else 0,

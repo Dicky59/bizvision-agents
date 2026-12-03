@@ -1,8 +1,8 @@
-"""The rubric judge: invented facts, known weaknesses and an overall rating (spec §9). It sees the
+"""The rubric judge: invented facts, known weaknesses and an overall rating (spec §9). The rating
+is advisory, never a gate: blind agreement with the owner was 0 of 5 (ADR-013). It sees the
 page text the report's author was given, not the owner's ground truth."""
 
 import logging
-import re
 import uuid
 from collections.abc import Sequence
 from typing import Literal, get_args
@@ -25,7 +25,6 @@ ATTEMPTS = 3
 log = logging.getLogger(__name__)
 MIN_REASONING_WORDS = 8
 _TAGS = (*inputs.DELIMITER_TAGS, "report")
-_NOT_ALNUM = re.compile(r"[\W_]+")
 
 Rating = Literal["good", "acceptable", "bad"]
 RATINGS: tuple[Rating, ...] = get_args(Rating)
@@ -90,10 +89,6 @@ def rates(ratings: Sequence[str]) -> str:
         f"good {good}/{n} ({100 * good / n:.0f} %), good or acceptable {usable}/{n} "
         f"({100 * usable / n:.0f} %)"
     )
-
-
-def normalise(text: str) -> str:
-    return _NOT_ALNUM.sub("", text.casefold())
 
 
 def _report_block(report: Report) -> str:

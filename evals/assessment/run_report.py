@@ -4,10 +4,12 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 from statistics import mean
+from typing import get_args
 
 import yaml
 
 from agents.assessment.schemas import Report
+from evals.assessment import narrow
 from evals.assessment.rubric import rates
 from evals.assessment.runner import RunOutcome, RunRecord
 
@@ -59,9 +61,12 @@ def case_markdown(record: RunRecord) -> str:
             lines.append(f"- no overlap verdict: {o.error}")
     if record.rubric:
         g = record.rubric
-        lines += ["", f"## Rubric judge: {g.rating}", g.reasoning]
+        lines += ["", f"## Rubric judge (advisory, never a gate): {g.rating}", g.reasoning]
         lines += [f"- **{c.mark}** {c.field}: {c.sentence} ({c.why})" for c in g.claims]
         lines += [f"- {w.kind} {w.field}: {w.sentence}" for w in g.weaknesses]
+    if record.narrow:
+        lines += ["", "## Narrow judges (for the owner to confirm)"]
+        lines += narrow.markdown_lines(record.narrow)
     if record.result and record.result["kind"] == "report":
         lines += ["", *_report_lines(Report.model_validate(record.result))]
     elif record.result:
@@ -124,9 +129,19 @@ def summary_markdown(outcome: RunOutcome, header: Sequence[str] = ()) -> str:
             invented = sum(bool(g.invented_facts) for g in group)
             claims = sum(len(g.unsupported_claims) for g in group)
             lines.append(
-                f"Rubric judge, {label}: {rates([g.rating for g in group])}; invented facts in "
-                f"{invented}/{len(group)} (gate: 0); unsupported claims: {claims}."
+                f"Rubric judge (advisory), {label}: {rates([g.rating for g in group])}; "
+                f"invented facts in "
+                f"{invented}/{len(group)}; unsupported claims: {claims}."
             )
+    if checked := [r.narrow for r in records if r.narrow]:
+        counts = ", ".join(
+            f"{name} {sum(len(n.of(name)) for n in checked)}" for name in get_args(narrow.JudgeName)
+        )
+        failed = sum(len(n.failed) for n in checked)
+        lines.append(
+            f"Narrow judges, findings to confirm: {counts}; no verdict: {failed}. "
+            "The gate is the owner's rating and invented_fact mark."
+        )
     columns = (
         "run status checks-failed warnings suggestions overlap as-new gaps report-EUR model-s"
     ).split()

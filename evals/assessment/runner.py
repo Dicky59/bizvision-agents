@@ -32,6 +32,7 @@ from core.tenants.config import TenantConfig
 from evals.assessment import snapshots
 from evals.assessment.cases import SYNTHETIC, Case, load_cases
 from evals.assessment.checks import DEFAULT_JUDGE_MODEL, suggests_existing
+from evals.assessment.narrow import Narrow, judge_narrow
 from evals.assessment.report_checks import Check, Warn, check_result, warnings_for
 from evals.assessment.rubric import JUDGE_OPERATION, Rubric, judge_report
 
@@ -185,7 +186,8 @@ class RunRecord:
     listed_already_has: int  # how much the case says the company has
     chat_suggestions: list[int]
     expectations: list[str]
-    rubric: Rubric | None = None
+    rubric: Rubric | None = None  # advisory
+    narrow: Narrow | None = None
 
     @property
     def failed_checks(self) -> list[Check]:
@@ -194,6 +196,7 @@ class RunRecord:
     def to_json(self) -> dict[str, Any]:
         data = asdict(self)
         data["rubric"] = self.rubric.model_dump(mode="json") if self.rubric else None
+        data["narrow"] = self.narrow.model_dump(mode="json") if self.narrow else None
         for page in data["pages"]:
             page["sent_chars"] = len(page.pop("sent"))
             page["cut_chars"] = len(page.pop("cut"))
@@ -327,8 +330,24 @@ async def run_case(
             )
         except Exception:  # the report stands; `llm` has kept the error
             pass
+    narrow = None
+    if report is not None and rubric and llm.fatal is None:
+        try:
+            narrow = await judge_narrow(
+                llm,
+                tenant_id,
+                case,
+                report,
+                site.pages,
+                site.features,
+                model=judge_model,
+                monthly_budget_eur=config.limits.monthly_budget_eur,
+            )
+        except Exception:  # the report stands; `llm` has kept the error
+            pass
     return RunRecord(
         rubric=grade,
+        narrow=narrow,
         run_id=run_id,
         case_id=case.id,
         repeat=repeat,

@@ -15,6 +15,7 @@ from core import prompts
 from core.ingest.site_crawl import SitePage
 from core.llm.client import LLMClient
 from core.llm.types import Message
+from evals.assessment.quotes import found_in
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
 # Haiku gave opposite verdicts on one report within an hour
@@ -87,6 +88,12 @@ class Judgement(BaseModel):
 
     opportunity_number: int
     reason: str
+    # quotes code verifies; empty where the verdict needs none
+    opportunity_quote: str  # what repeats the item
+    item_quote: str  # the words of the item it repeats
+    new_step_quote: str  # the new step of an allowed extension
+    proposes_chat: bool
+    content_quote: str  # the site content or concern that carries a chat
     # the item it is about, allowed or not: how close a report keeps to what the company has
     touches_number: int  # 0 when it is about none
     repeats_existing: bool
@@ -121,6 +128,34 @@ class ExistingCheck:
         return not self.error and not self.violations and not self.unfounded_chats
 
 
+def _verified(
+    judgements: Sequence[Judgement],
+    opportunities: list[str],
+    already_has: list[str],
+    carriers: str,
+    report: Report,
+) -> tuple[tuple[Judgement, ...], bool]:
+    """The judgements as code accepts them, and whether every quote they need was found. A chat
+    without a real quote of what carries it is unfounded, whatever the judge said."""
+    accepted, complete = [], True
+    for j, text, o in zip(judgements, opportunities, report.opportunities, strict=True):
+        if j.repeats_existing:
+            n = j.already_has_number
+            complete &= (
+                0 < n <= len(already_has)
+                and found_in(j.item_quote, already_has[n - 1])
+                and found_in(j.opportunity_quote, text)
+            )
+        else:
+            chat = j.proposes_chat or o.package == "assistant"
+            if chat and not found_in(j.content_quote, carriers):
+                j = j.model_copy(update={"unfounded_chat": True})
+            if j.touches_number and not j.unfounded_chat:
+                complete &= found_in(j.new_step_quote, text)
+        accepted.append(j)
+    return tuple(accepted), complete
+
+
 def _numbered(tag: str, items: list[str]) -> str:
     body = "\n".join(f"{n}. {prompts.neutralize_tags(t, _TAGS)}" for n, t in enumerate(items, 1))
     return f"<{tag}>\n{body}\n</{tag}>"
@@ -143,6 +178,7 @@ async def suggests_existing(
         for o in report.opportunities
     ]
     concern = prompts.neutralize_tags(pain_point or "", _TAGS)
+    site = inputs.site_block(pages)
     result = await llm.complete(
         tenant_id=tenant_id,
         monthly_budget_eur=monthly_budget_eur,
@@ -152,12 +188,12 @@ async def suggests_existing(
                 "user",
                 f"{_numbered('already_has', already_has)}\n\n"
                 f"<visitor_concern>{concern}</visitor_concern>\n\n"
-                f"{inputs.site_block(pages)}\n\n{_numbered('report', opportunities)}",
+                f"{site}\n\n{_numbered('report', opportunities)}",
             )
         ],
         system=prompts.render(PROMPTS_DIR, "already_has"),
         model=model,
-        max_tokens=3000,
+        max_tokens=6000,
         output_schema=_Verdict.model_json_schema(),
     )
     if result.stop_reason in ("refusal", "max_tokens"):
@@ -169,5 +205,12 @@ async def suggests_existing(
     judged = sorted(j.opportunity_number for j in verdict.judgements)
     if judged != list(range(1, len(opportunities) + 1)):
         return ExistingCheck([], error=True)  # an opportunity left unjudged has not passed
-    ordered = tuple(sorted(verdict.judgements, key=lambda j: j.opportunity_number))
-    return ExistingCheck([j for j in ordered if j.repeats_existing], judgements=ordered)
+    ordered, complete = _verified(
+        sorted(verdict.judgements, key=lambda j: j.opportunity_number),
+        opportunities,
+        already_has,
+        f"{site}\n{pain_point or ''}",
+        report,
+    )
+    violations = [j for j in ordered if j.repeats_existing]
+    return ExistingCheck(violations, error=not complete, judgements=ordered)

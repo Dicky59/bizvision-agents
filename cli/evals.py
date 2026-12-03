@@ -69,7 +69,8 @@ def assessment(
         bool, typer.Option("--include-holdout", help="Also run the holdout cases")
     ] = False,
     rubric: Annotated[
-        bool, typer.Option("--rubric/--no-rubric", help="Rate each report with the rubric judge")
+        bool,
+        typer.Option("--rubric/--no-rubric", help="Run the rubric (advisory) and narrow judges"),
     ] = True,
     file: Annotated[
         Path, typer.Option("--file", help="Real cases (gitignored); synthetic ones are always on")
@@ -170,7 +171,7 @@ def judge_run(
     ] = None,
     runs: Annotated[Path, typer.Option("--runs")] = snapshots.LOCAL / "runs",
 ) -> None:
-    """Run the rubric judge on a saved run and compare it with the owner's review.yaml.
+    """Run the rubric (advisory) and narrow judges on a saved run, next to the owner's review.yaml.
 
     Spends LLM money. Stops at the first error.
     """
@@ -220,6 +221,13 @@ def judge_run(
         try:
             for item in items:
                 results.reviewed.append((item, reviews[item.name], await verdict_for(item)))
+                results.checked[item.name] = await calibration.narrow_item(
+                    llm,
+                    tenant_id,
+                    item,
+                    dirs,
+                    monthly_budget_eur=capped.limits.monthly_budget_eur,
+                )
             for entry in bad:
                 found = await verdict_for(bad_items[entry.id])
                 results.known_bad += [
@@ -235,7 +243,13 @@ def judge_run(
     if stopped:
         text = f"**STOPPED: {stopped}**\n\n{text}"
     (directory / f"{name}.md").write_text(text, encoding="utf-8", newline="\n")
-    raw = {i.name: j.model_dump(mode="json") if j else None for i, _, j in results.reviewed}
+    raw = {
+        i.name: {
+            "rubric": j.model_dump(mode="json") if j else None,
+            "narrow": n.model_dump(mode="json") if (n := results.checked.get(i.name)) else None,
+        }
+        for i, _, j in results.reviewed
+    }
     (directory / f"{name}.json").write_text(
         json.dumps(raw, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
     )

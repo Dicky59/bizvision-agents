@@ -91,7 +91,14 @@ async def test_live_report_does_not_propose_what_the_company_has(
     )
     assert result.status == "ready", result.error_code
     assert result.report is not None
-    check = await suggests_existing(llm, tenant_id, result.report, case.already_has_texts)
+    check = await suggests_existing(
+        llm,
+        tenant_id,
+        result.report,
+        case.already_has_texts,
+        pages=case.site_pages(),
+        pain_point=case.pain_point,
+    )
     flagged = [
         (v.reason, case.already_has_texts[v.already_has_number - 1], o.model_dump_json(indent=1))
         for v in check.violations
