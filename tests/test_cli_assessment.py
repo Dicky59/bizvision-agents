@@ -174,7 +174,8 @@ def test_run_prints_the_report_and_usage_shows_its_cost(
     capability = {
         "what": "Oma ohjelmisto\x1b[2J",
         "kind": "own_software",
-        "offered_to_customers": True,
+        "used_by": "customers",
+        "functions": ["Ajanvaraus"],
         "evidence_url": f"{base}/",
         "quote": "Tarjoamme tekoälyratkaisuja pienille",
     }

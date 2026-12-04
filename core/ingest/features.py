@@ -17,7 +17,11 @@ A list of vendors always lags behind, so there are two weaker signals next to it
 
 - an unlisted third-party script that the page's own code injects (`createElement('script')`), or
   one whose address names a chat: "possible chat, unrecognised";
-- a link to a third-party app's login page (`app.<vendor>/...`, `/login`): "possible tool".
+- a link to a third-party app's login page (`app.<vendor>/...`, `/login`): "possible tool";
+- an unlisted third-party script on a page whose element ids or comments name a chat: "possible
+  chat";
+- a link to an unlisted provider's booking page (`booking.`, `ajanvaraus`, or a link that says
+  "Varaa aika"): "possible booking".
 
 Every other third-party script host that is not a known analytics, consent or CDN service is
 listed (kind `script`) so that the owner can look at it. A script whose host, path or markup
@@ -70,6 +74,15 @@ _CHAT: tuple[tuple[str, str, str], ...] = (
     ("Zefzhat", "zefzhat-eu.appspot.com", ""),
     ("Leadoo", "bot.leadoo.com", ""),
 )
+# (vendor, engine host, container id prefix): one engine serves several widgets, so the chat
+# counts only with its container on the page
+_CHAT_CONTAINERS: tuple[tuple[str, str, str], ...] = (
+    ("Groweo", "engine.groweo.com", "gw-inpage-chat"),
+)
+# an element or a comment that names a chat: "chat", "livechat", "chatbot", "Smart Chat"
+_CHAT_NAME = re.compile(r"(?<![a-z])(?:live|smart)?[\s_-]?chat(?:bot)?(?![a-z])", re.I)
+_BOOKING_LABEL = re.compile(r"^(?:booking|ajanvaraus)\.")
+_BOOK_TEXT = re.compile(r"\bvaraa\s+(?:vastaanotto)?aika\b|\bbook (?:an )?appointment\b", re.I)
 # loader addresses as they appear inside inline snippets; specific enough not to be a mention
 _CHAT_SNIPPETS: tuple[tuple[str, str], ...] = (
     ("Giosg", "service.giosg.com"),
@@ -123,6 +136,7 @@ _BOOKING: tuple[tuple[str, str], ...] = (
     ("Cal.com", "cal.com"),
     ("Timma", "timma.fi"),
     ("Varaa.com", "varaa.com"),
+    ("Assiscare", "booking.assiscare.com"),
 )
 # a vendor's own pages, linked from articles: not the company's booking page
 _VENDOR_PAGES = ("/blog", "/help", "/docs", "/pricing", "/about", "/legal", "/privacy", "/terms")
@@ -232,6 +246,26 @@ def _login_host(base: str, address: str) -> str | None:
     if not _third_party(base, host) or _is_known(base, host):
         return None
     return host if host.startswith("app.") or _LOGIN_PATH.search(path) else None
+
+
+def _booking_host(base: str, address: str, text: str) -> str | None:
+    """The host of a link to booking at an unlisted provider: a `booking.` or `ajanvaraus.`
+    address, or a link that says "book a time"."""
+    split = _split(base, address)
+    if split is None or not urlsplit(urljoin(base, address.strip())).scheme.startswith("http"):
+        return None
+    host, path = split
+    if not _third_party(base, host) or _is_known(base, host):
+        return None
+    # at least three labels: booking.com is a hotel site, not "booking." at somebody's
+    named = host.count(".") >= 2 and bool(_BOOKING_LABEL.match(host))
+    return host if named or "ajanvaraus" in path.casefold() or _BOOK_TEXT.search(text) else None
+
+
+def _names_chat(tree: lxml_html.HtmlElement) -> bool:
+    """An element id or an HTML comment that names a chat."""
+    comments = (c.text or "" for c in tree.xpath("//comment()"))
+    return any(_CHAT_NAME.search(value) for value in [*tree.xpath("//*/@id"), *comments])
 
 
 def _booking(base: str, address: str, *, is_link: bool) -> str | None:
@@ -375,6 +409,7 @@ def detect(tree: lxml_html.HtmlElement, page_url: str, title: str) -> tuple[Dete
         found.add(DetectedFeature(kind, page_url, purpose, vendor, certainty))
 
     unlisted_hosts: dict[str, bool] = {}  # host -> it is a chat as far as the page shows
+    script_hosts: set[str] = set()
 
     for element in tree.xpath("//script|//iframe"):
         # data-src: consent tools hold a script back under this name until it is accepted
@@ -383,6 +418,7 @@ def detect(tree: lxml_html.HtmlElement, page_url: str, title: str) -> tuple[Dete
                 continue
             if element.tag == "script" and (split := _split(page_url, address)):
                 host, path = split
+                script_hosts.add(host)
                 if _third_party(page_url, host) and not _is_known(page_url, host):
                     named = _words(host, path, element.get("id"), element.get("class"))
                     unlisted_hosts[host] = unlisted_hosts.get(host, False) or bool(
@@ -407,6 +443,11 @@ def detect(tree: lxml_html.HtmlElement, page_url: str, title: str) -> tuple[Dete
             for vendor, snippet in _FORM_SNIPPETS:
                 if snippet in code:
                     add("form", purpose=page_purpose, vendor=vendor)
+    ids = tree.xpath("//*/@id")
+    for vendor, engine, prefix in _CHAT_CONTAINERS:
+        if engine in script_hosts and any(i.startswith(prefix) for i in ids):
+            add("chat", vendor=vendor)
+            unlisted_hosts.pop(engine, None)
     if not any(f.kind == "chat" for f in found):
         if any(_unlisted_chat_frame(page_url, frame) for frame in tree.xpath("//iframe")):
             add("chat", vendor=UNKNOWN_VENDOR)
@@ -416,8 +457,14 @@ def detect(tree: lxml_html.HtmlElement, page_url: str, title: str) -> tuple[Dete
             add("chat", vendor=host, certainty="possible")
         elif not may_be_chat:
             add("script", vendor=host, certainty="possible")
-    for address in tree.xpath("//a/@href"):
-        if host := _login_host(page_url, address):
+    # a script we cannot name and a page that says "chat" somewhere in its markup
+    if unlisted_hosts and not any(f.kind == "chat" for f in found) and _names_chat(tree):
+        add("chat", vendor=UNKNOWN_VENDOR, certainty="possible")
+    for link in tree.xpath("//a[@href]"):
+        address = link.get("href")
+        if host := _booking_host(page_url, address, " ".join(link.text_content().split())):
+            add("booking", vendor=host, certainty="possible")
+        elif host := _login_host(page_url, address):
             add("tool", vendor=host, certainty="possible")
         if vendor := _booking(page_url, address, is_link=True):
             add("booking", vendor=vendor)
@@ -444,6 +491,8 @@ def merge(features: Iterable[DetectedFeature]) -> list[DetectedFeature]:
     if any(f.kind == "chat" and f.certainty == "detected" for f in merged):
         # another page has the chat that this one shows only as an unknown script
         merged = [f for f in merged if not (f.kind == "chat" and f.certainty == "possible")]
+    if any(f.kind == "booking" and f.certainty == "detected" for f in merged):
+        merged = [f for f in merged if not (f.kind == "booking" and f.certainty == "possible")]
     return merged
 
 

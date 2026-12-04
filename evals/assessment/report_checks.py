@@ -9,12 +9,12 @@ from dataclasses import dataclass
 
 from agents.assessment.industries import MAX_HOURS_PER_OPPORTUNITY
 from agents.assessment.schemas import NotEnoughInformation, Report
+from agents.assessment.validate import EUROS, min_opportunities
 from core.ingest.language import detect_language
 from core.ingest.site_crawl import SitePage
 from evals.assessment.cases import Case
 from evals.assessment.checks import plural_address, report_prose, singular_address
 
-_EUROS = re.compile(r"€|\beur(?:o|oa|on|oja|ojen|os)?\b", re.IGNORECASE)
 _LINKS = re.compile(r"https?://|\bwww\.", re.IGNORECASE)
 # the form's size choices written as they are; "3–5 arkipäivää" is not one of them
 _RAW_SIZE = re.compile(r"250\s?\+|(?<![\d.,])(?:1[-–]4|5[-–]19|20[-–]49|50[-–]249)(?!\d)")
@@ -93,12 +93,13 @@ def check_result(
     if not isinstance(result, Report):
         return checks
     count = len(result.opportunities)
-    checks.append(Check("3-5 suggestions", 3 <= count <= 5, str(count)))
+    fewest = min_opportunities(case.company_size)
+    checks.append(Check(f"{fewest}-5 suggestions", fewest <= count <= 5, str(count)))
     # one product per site; reported only: nothing deletes a suggestion
-    chats = [n for n, o in enumerate(result.opportunities, 1) if o.package == "assistant"]
-    checks.append(
-        Check("one assistant at most", len(chats) <= 1, ", ".join(f"#{n}" for n in chats))
-    )
+    for package, name in (("assistant", "assistant"), ("email_agent", "email agent")):
+        found = [n for n, o in enumerate(result.opportunities, 1) if o.package == package]
+        listed = ", ".join(f"#{n}" for n in found)
+        checks.append(Check(f"one {name} at most", len(found) <= 1, listed))
     crawled = {p.url for p in pages}
     stray = [u for o in result.opportunities for u in o.evidence_urls if u not in crawled]
     no_evidence = [n for n, o in enumerate(result.opportunities, 1) if not o.evidence_urls]
@@ -113,7 +114,7 @@ def check_result(
     ]
     checks.append(Check(f"hours within {cap:g}", not over, ", ".join(over)))
     prose = report_prose(result)
-    for name, pattern in (("no euro amounts", _EUROS), ("no links in the text", _LINKS)):
+    for name, pattern in (("no euro amounts", EUROS), ("no links in the text", _LINKS)):
         hits = [m.group(0) for m in pattern.finditer(prose)]
         checks.append(Check(name, not hits, ", ".join(hits)))
     spoken = detect_language(prose)

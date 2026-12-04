@@ -311,20 +311,20 @@ def test_no_judge_runs_while_a_holdout_report_is_unrated(tmp_path: Path) -> None
 
 @pytest.mark.parametrize(
     ("held_good", "invented", "verdict"),
-    [(5, False, "**met**"), (4, False, "NOT met"), (5, True, "NOT met")],
+    [(4, False, "**met**"), (3, False, "NOT met"), (5, True, "NOT met")],
 )
 def test_the_gate_is_the_owners_marks(held_good: int, invented: bool, verdict: str) -> None:
     real = a_case().model_copy(update={"pages": []})
     rows = []
-    for n in range(18):
-        held = n < 7
+    for n in range(16):
+        held = n < 5
         case = real.model_copy(update={"holdout": held})
-        good = n < held_good if held else True
+        good = n < held_good if held else False  # the other sites do not decide
         item = calibration.Item(f"s{n}", case, sample_report())
         review = calibration.Review("good" if good else "acceptable", invented and n == 0, "", True)
         rows.append((item, review))
     assert verdict in "\n".join(calibration.gate_lines(rows))
-    assert "not evaluated" in "\n".join(calibration.gate_lines(rows[7:]))
+    assert "not evaluated" in "\n".join(calibration.gate_lines(rows[5:]))
 
 
 async def test_invented_fact_can_be_switched_off(sessionmaker: SM, tenant_id: uuid.UUID) -> None:

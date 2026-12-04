@@ -131,28 +131,52 @@ def features_block(features: Sequence[DetectedFeature]) -> str:
     )
 
 
-_POSSIBLE: dict[str, str] = {
-    "chat": "possible chat widget from an unrecognised provider",
-    "tool": "link to the login page of another provider's app (what it does is not known)",
+_POSSIBLE_CHAT = "possible chat widget from an unrecognised provider"
+# links: they join the "already has" list as entries of unknown use
+_LINKS: dict[str, str] = {
+    "tool": "A linked app of another provider",
+    "booking": "A link to online booking at another provider",
 }
+LINK_KIND = "link to another provider"
 
 
 def possible_signals_block(features: Sequence[DetectedFeature]) -> str | None:
     """Weaker findings for the report step: facts about the HTML, never about what the company
     has or uses. None when there are none, so that most prompts stay as they are."""
     signals = [
-        {"what": _POSSIBLE[f.kind], "host": f.vendor, "page": f.page_url}
+        {"what": _POSSIBLE_CHAT, "host": f.vendor, "page": f.page_url}
         for f in features
-        if f.certainty == "possible" and f.kind in _POSSIBLE
+        if f.certainty == "possible" and f.kind == "chat"
     ]
     return json_block("possible_signals", signals) if signals else None
 
 
-def detected_capabilities(features: Sequence[DetectedFeature]) -> list[dict[str, str]]:
+def linked_capabilities(features: Sequence[DetectedFeature]) -> list[dict[str, object]]:
+    """Links to other providers' apps and booking pages, in the same list as the rest: kept
+    apart, a report once ignored them. What the company does with them stays unknown."""
+    return [
+        {
+            "what": f"{_LINKS[f.kind]} ({f.vendor}); what it does for the company is not known",
+            "kind": LINK_KIND,
+            "used_by": "unclear",
+            "functions": [],
+            "page": f.page_url,
+        }
+        for f in features
+        if f.certainty == "possible" and f.kind in _LINKS
+    ]
+
+
+def numbered_capabilities(items: Sequence[dict[str, object]]) -> list[dict[str, object]]:
+    return [{"number": n, **item} for n, item in enumerate(items, 1)]
+
+
+def detected_capabilities(features: Sequence[DetectedFeature]) -> list[dict[str, object]]:
     """The same as entries of the "already has" list, added by code: the second step must not
     depend on the first model having copied them."""
     return [
-        {"what": text, "kind": "detected on the website", "page": f.page_url}
+        # on the company's own site, so for its own customers' contact with it
+        {"what": text, "kind": "detected on the website", "used_by": "company", "page": f.page_url}
         for f in features
         if (text := describe(f)) is not None
     ]

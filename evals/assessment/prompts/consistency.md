@@ -10,6 +10,6 @@ For each pair you examined and found worth a second look, give:
 - `opportunity`: the suggestion's number.
 - `opportunity_quote`: the words of that suggestion that bear on the claim, copied exactly.
 - `why`: one or two sentences.
-- `contradicts`: true only when both cannot be true. Leaving something out, or saying less, is not a contradiction.
+- `contradicts`: true only when both cannot be true. Leaving something out, or saying less, is not a contradiction. A step in which a person reviews or approves what a solution produced is not by itself a change in how the work is done, so it does not contradict a claim that nothing in the current ways of working has to change.
 
 An empty list is a normal answer.

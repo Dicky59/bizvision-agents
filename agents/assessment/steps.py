@@ -67,15 +67,23 @@ async def write_report(
         language_name=inputs.LANGUAGE_NAMES[language],
         company_size=visitor.company_size,
         max_hours=f"{MAX_HOURS_PER_OPPORTUNITY[visitor.company_size]:g}",
+        min_opportunities=str(validate.min_opportunities(visitor.company_size)),
     )
+    # a healthcare provider gets the full health rule, everyone else only the payroll one
+    health = "health_provider" if visitor.industry == "health" else "payroll_data"
+    system += "\n" + inputs.render(health)
     signals = inputs.possible_signals_block(features)
     if signals is not None:
         # only then: without a signal the model wrote the instruction's condition into a report
         system += "\n" + inputs.render("possible_signals")
-    already_has = [
-        c.model_dump(include={"what", "kind", "offered_to_customers", "quote"})
-        for c in profile.existing_digital
-    ] + inputs.detected_capabilities(features)
+    already_has = inputs.numbered_capabilities(
+        [
+            c.model_dump(include={"what", "kind", "used_by", "functions", "quote"})
+            for c in profile.existing_digital
+        ]
+        + inputs.detected_capabilities(features)
+        + inputs.linked_capabilities(features)
+    )
     user = "\n\n".join(
         block
         for block in [
@@ -88,8 +96,21 @@ async def write_report(
         ]
         if block is not None
     )
+
+    def build(draft: Opportunities) -> Report | None:
+        return validate.build_report(
+            profile,
+            draft,
+            pages,
+            config,
+            language,
+            visitor.company_size,
+            has_pain_point=bool((visitor.pain_point or "").strip()),
+        )
+
     readable = False
     last_error: InvalidOutput | None = None
+    priced: Opportunities | None = None  # a draft held back only for its euro amounts
     for attempt in range(1, ATTEMPTS + 1):
         try:
             draft = await structured_call(
@@ -105,18 +126,16 @@ async def write_report(
             last_error = e
             continue
         readable = True
-        report = validate.build_report(
-            profile,
-            draft,
-            pages,
-            config,
-            language,
-            visitor.company_size,
-            has_pain_point=bool((visitor.pain_point or "").strip()),
-        )
-        if report is not None:
+        if validate.states_euros(draft):
+            log.warning("assessment %s attempt %d: euro amount", ctx.assessment_id, attempt)
+            priced = draft
+            continue
+        if (report := build(draft)) is not None:
             return report
         log.warning("assessment %s attempt %d: too few valid", ctx.assessment_id, attempt)
+    # the retry did no better: what states no amount may still make a report
+    if priced is not None and (report := build(validate.without_euros(priced))) is not None:
+        return report
     if not readable and last_error is not None:
         raise last_error
     return None

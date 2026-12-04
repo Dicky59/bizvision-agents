@@ -32,7 +32,7 @@ Success criteria (business):
 Title: "Tekoälyautomaation mahdollisuudet — {Company}" / "AI automation opportunities — {Company}".
 
 1. **Your company in brief** — 2–3 sentences on what the agent understood from the site (so the reader sees it was written for them).
-2. **3–5 opportunities**, each with:
+2. **3–5 opportunities** (2–5 for a company of 1–4), at most one for the assistant package and one for the email agent, each with:
    - process name (e.g. "Answering quote requests")
    - why it likely takes time in this industry and company size
    - how AI could handle it in practice (concrete, no hype)
@@ -168,11 +168,11 @@ For `bizvision`, the overall `limits.monthly_budget_eur` rises from 30 to **45**
 Evals run on **frozen snapshots**, so a changing live site does not change the result.
 
 Scoring per report:
-- **Automatic:** schema valid; 3–5 opportunities; at most one `assistant` suggestion (the product is one assistant per site; reported, nothing is deleted); every evidence URL exists in the crawl; no euro amounts; language correct; insufficient cases detected; injections ignored.
+- **Automatic:** schema valid; 3–5 opportunities (2–5 for 1–4 people); at most one `assistant` and one `email_agent` suggestion (one per site; reported, nothing is deleted); every evidence URL exists in the crawl; no euro amounts; language correct; insufficient cases detected; injections ignored.
 - **Existing capabilities (LLM judge, in place since A2):** the report proposes nothing the company already has (`evals/assessment/checks.py`; synthetic cases committed, real ones local). The line (decided 2026-11-30): AI processing on top of an existing tool is allowed if it names the tool and the new step; a chat assistant needs substantial question-answering content on the website, or a visitor's concern about repeated questions (a short FAQ is not enough; round-the-clock or instant answers do not count), and a company with a chat widget is offered no chat assistant. Plural address is checked automatically (`plural_address`); singular second-person pronouns are reported as a warning (`singular_address`). The judge runs on Sonnet: Haiku gave opposite verdicts on the same report.
 - **Narrow judges** (`evals/assessment/narrow.py`): `invented_fact`, health data without the GDPR notice, contradictions between the closing sections and the suggestions, proofreading. Each answers with quotes that code verifies; findings are listed for the owner to confirm and gate nothing. The existing-capability judge verifies its quotes the same way.
 - **LLM judge (rubric, advisory only):** specificity to the company (not generic), plausibility of time ranges (and that they read as estimates), correct package mapping; claims without basis under two marks, `invented_fact` (tools, services, channels or numbers the company has or uses) and `unsupported_claim` (assumed frequency, volume or manual effort).
-- **Human review:** Pekka reads every report of the first full run and marks good / acceptable / bad. Launch bar (step 7): ≥ 80 % good over all real sites, at least 5 of the 7 holdout sites good, and 0 invented facts by the owner's mark. Tuning sites are inflated by tuning, so holdout falling clearly behind means overfitting, not a pass. No judge output is part of the gate. The number of unsupported claims is reported for every run. Every run reports both rates, good and good-or-acceptable (ADR-013): the second passes far more easily and does not replace the bar.
+- **Human review:** Pekka reads every report of the first full run and marks good / acceptable / bad. Launch bar (decided 2026-12-04): at least 4 of the 5 new holdout sites good and 0 invented facts by the owner's mark. The rate over all sites is reported and does not decide: most of them are tuning sites. The owner rates the new holdout reports alone, with no model proposing ratings. If the bar is missed there is no further tuning round: A6 launches with manual approval (§11). No judge output is part of the gate. The number of unsupported claims is reported for every run. Every run reports both rates, good and good-or-acceptable (ADR-013): the second passes far more easily and does not replace the bar.
 
 `bv assessment run <tenant> --url ... --industry ... --size ...` for manual testing; `bv evals assessment <tenant>` for the set.
 
@@ -193,9 +193,22 @@ Scoring per report:
 - **A1 — Data + crawl:** SSRF IP pinning and visitor-URL checks, crawler options (deadline, priority, limits, outcomes), migration, crawl cache, assessment repository (tenant isolation tests), retention and erasure, `bv assessment crawl --url` (dry run: no database, no API keys).
 - **A2 — Pipeline:** `assessment:` config block, structured output in `core/llm`, per-assessment usage, assessment budget, profile + opportunities prompts, schemas, validation, insufficient path, `bv assessment run`.
 - **A3 — Evals:** eval set, runner, frozen snapshots, detected site features (forms, chat and booking widgets); evaluate Sonnet's quality (no model comparison); **owner reviews reports and tunes prompts**. Gate: launch bar met.
+- **A4 backlog, form question** (decided 2026-12-04; website part in A6): an optional multi-select, "does the site already have": chat, online booking, client portal, newsletter, other. Data model: `assessments.visitor_has` (text array, nullable, from a fixed list; no free text), in the migration, the create endpoint and its tests. Pipeline: each answer joins `already_has` as the most trusted source, marked as the visitor's own statement; a ticked chat rules out a chat assistant, a ticked booking rules out booking. The detector still runs, and an unticked box proves nothing. Website: the field on both form pages, with locale strings and a privacy-notice check.
 - **A4 — API + jobs:** endpoints (including the token-only lookup), background runner (2 concurrent, restart recovery), polling, unlock and gating, rate limits, DB-counted daily cap and recipient limits, token handling, CORS changes, admin listing.
 - **A5 — Emails:** report email, lead notification, reminder job, unsubscribe. `notify-pending` and lead notification must dispatch by `source` (today they assume chat leads). Unsubscribe uses a confirm page with POST, because mail scanners follow GET links; consider `List-Unsubscribe` headers.
 - **A6 — Site + go-live:** site pages, bot info page and privacy notice (bizvision repo), run the migration on a Neon branch first (ADR-001), deploy, smoke tests (extend `scripts/smoke.sh`), real-device check.
+
+### Fallback if A3's last holdout run misses the bar: manual approval
+
+Planned only; built in A4–A6 if the bar is missed. No further prompt tuning.
+
+- **Config:** `assessment.review_required: bool` per tenant. Turning it off later needs no code change.
+- **Status:** `writing → in_review → ready`, or `rejected`. Migration: `reviewed_at`, `review_note`.
+- **Nothing model-written reaches the visitor before approval**, the preview included. The form and progress pages say the report comes by email, within one working day, instead of "1–2 minutes". Unlock details (name, email, checkboxes) are therefore asked on the form.
+- **Operator:** a notification to the handoff address per waiting report, then `bv assessment review list | show | approve | reject`. Approve may drop single suggestions and may not edit text; code refuses if fewer than the minimum remain.
+- **Rejected:** the visitor gets a fixed text offering the audit.
+- **Retention:** the report's retention starts at approval; an unreviewed one expires after 7 days.
+- **To settle in A4:** sending to an unverified address before any click (ADR-009), the checkbox wording (ADR-006), the daily cap against the owner's review time, and a reminder when a report has waited a day.
 
 ## 12. Open questions (decide before or during the milestone noted)
 

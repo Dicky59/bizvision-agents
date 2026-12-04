@@ -3,7 +3,7 @@
 import pytest
 from lxml import html as lxml_html
 
-from core.ingest.features import DetectedFeature, describe, detect, merge
+from core.ingest.features import UNKNOWN_VENDOR, DetectedFeature, describe, detect, merge
 
 PAGE = "https://firma.test/sivu"
 
@@ -450,3 +450,55 @@ def test_a_script_that_keeps_bots_out_is_not_a_chat() -> None:
 def test_an_interactive_video_widget_is_neither_a_chat_nor_listed_for_review() -> None:
     html = '<script type="module" src="https://videobot.com/embed/videobot.mjs"></script>'
     assert weak(html) == [] and found(html) == []
+
+
+GROWEO = '<script src="https://engine.groweo.com/groweoApp/groweoApp.js"></script>'
+
+
+def test_a_groweo_chat_needs_its_container_and_not_only_the_engine() -> None:
+    chat = everything(f'<div id="gw-inpage-chat"></div>{GROWEO}')
+    assert [(f.kind, f.vendor, f.certainty) for f in chat] == [("chat", "Groweo", "detected")]
+    assert weak(GROWEO) == [("script", "engine.groweo.com")]
+
+
+@pytest.mark.parametrize("marker", ['<div id="smart-chat"></div>', "<!-- Acme Smart Chat -->"])
+def test_an_unknown_script_on_a_page_that_names_a_chat_is_a_possible_chat(marker: str) -> None:
+    script = '<script src="https://w.vendor.test/a.js"></script>'
+    assert ("chat", UNKNOWN_VENDOR) in weak(marker + script)
+    assert all(kind != "chat" for kind, _ in weak(script))
+    assert weak(marker) == []
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        '<a href="https://booking.vendor.test/x">Aika</a>',
+        '<a href="https://vendor.test/ajanvaraus/x">Aika</a>',
+        '<a href="https://vendor.test/x"><span>Varaa aika</span></a>',
+    ],
+)
+def test_a_link_to_an_unlisted_booking_provider_is_a_possible_booking(link: str) -> None:
+    (feature,) = everything(link)
+    assert (feature.kind, feature.certainty) == ("booking", "possible")
+    assert describe(feature) is None
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        '<a href="/ajanvaraus">Varaa aika</a>',  # the company's own page
+        '<a href="https://www.booking.com/x">Hotelli</a>',
+        '<a href="https://booking.com/x">Hotelli</a>',
+        '<a href="https://www.facebook.com/x">Varaa aika</a>',
+        '<a href="mailto:a@vendor.test">Varaa aika</a>',
+    ],
+)
+def test_links_that_are_not_somebody_elses_booking_page(link: str) -> None:
+    assert [f for f in everything(link) if f.kind == "booking"] == []
+
+
+def test_a_listed_booking_vendor_is_detected() -> None:
+    features = everything('<a href="https://booking.assiscare.com/x/appointment">Varaa</a>')
+    assert [(f.kind, f.vendor, f.certainty) for f in features] == [
+        ("booking", "Assiscare", "detected")
+    ]

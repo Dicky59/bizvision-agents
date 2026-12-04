@@ -123,7 +123,11 @@ def test_a_report_stored_before_the_note_existed_still_loads() -> None:
 
 def test_the_writer_and_the_judge_share_the_chat_rules() -> None:
     writer = inputs.render(
-        "opportunities", language_name="Finnish", company_size="1-4", max_hours="5"
+        "opportunities",
+        language_name="Finnish",
+        company_size="1-4",
+        max_hours="5",
+        min_opportunities="2",
     )
     judge = (ROOT / "evals/assessment/prompts/already_has.md").read_text(encoding="utf-8")
     for rule in (
@@ -132,6 +136,7 @@ def test_the_writer_and_the_judge_share_the_chat_rules() -> None:
         "These are not gains, alone or together: answering at once or outside office hours",
         "is not offered a chat assistant at all",
         "must be on the website today",
+        "explanatory sections that answer what visitors ask count with it",
     ):
         assert rule in writer.replace("**", "") and rule in judge.replace("**", "")
 
@@ -165,7 +170,8 @@ def capability(quote: str, url: str = f"{BASE}/palvelut") -> dict:
     return {
         "what": "x",
         "kind": "own_software",
-        "offered_to_customers": True,
+        "used_by": "customers",
+        "functions": ["Ajanvaraus"],
         "evidence_url": url,
         "quote": quote,
     }
@@ -238,7 +244,12 @@ def test_site_text_cannot_close_or_fake_our_blocks() -> None:
 
 
 def test_prompts_render_and_name_the_language() -> None:
-    values = {"language_name": "Finnish", "company_size": "1-4", "max_hours": "5"}
+    values = {
+        "language_name": "Finnish",
+        "company_size": "1-4",
+        "max_hours": "5",
+        "min_opportunities": "2",
+    }
     for name in ("profile", "opportunities"):
         text = inputs.render(name, **values)
         assert "Finnish" in text and "{language_name}" not in text
@@ -271,5 +282,51 @@ def test_the_report_step_gets_weaker_signals_only_when_there_are_any() -> None:
     ]
     block = inputs.possible_signals_block(features)
     assert block is not None and block.startswith("<possible_signals>")
-    assert "a.vendor.test" in block and "app.vendor.test" in block and "c.vendor.test" not in block
-    assert "login page of another provider's app (what it does is not known)" in block
+    assert "a.vendor.test" in block
+    assert "app.vendor.test" not in block and "c.vendor.test" not in block
+
+
+def test_linked_apps_and_booking_pages_join_the_numbered_list() -> None:
+    features = [
+        DetectedFeature("chat", "https://x.test/", vendor="Giosg"),
+        DetectedFeature("tool", "https://x.test/", vendor="app.vendor.test", certainty="possible"),
+        DetectedFeature(
+            "booking", "https://x.test/", vendor="booking.v.test", certainty="possible"
+        ),
+        DetectedFeature("script", "https://x.test/", vendor="c.vendor.test", certainty="possible"),
+    ]
+    items = inputs.numbered_capabilities(
+        inputs.detected_capabilities(features) + inputs.linked_capabilities(features)
+    )
+    assert [(i["number"], i["used_by"]) for i in items] == [
+        (1, "company"),
+        (2, "unclear"),
+        (3, "unclear"),
+    ]
+    assert "c.vendor.test" not in str(items) and "not known" in str(items[1]["what"])
+
+
+@pytest.mark.parametrize(("size", "enough"), [("1-4", True), ("5-19", False)])
+def test_two_opportunities_are_enough_only_for_the_smallest_firms(size: str, enough: bool) -> None:
+    assert (report([opportunity(n) for n in (1, 2)], size=size) is not None) is enough
+    assert report([opportunity(1)], size=size) is None
+
+
+@pytest.mark.parametrize(
+    "text", ["Se maksaa 35 € kerralta.", "Hinta on 40 euroa.", "Maksu 20 EUR."]
+)
+def test_euro_amounts_are_found_and_can_be_dropped(text: str) -> None:
+    items = [opportunity(1, how_ai_helps=text), *(opportunity(n) for n in (2, 3, 4))]
+    draft = Opportunities.model_validate_json(opportunities_json(items, start=3, note=text))
+    assert validate.states_euros(draft)
+    clean = validate.without_euros(draft)
+    assert not validate.states_euros(
+        clean.model_copy(update={"opportunities": clean.opportunities[1:]})
+    )
+    assert clean.pain_point_note == "" and clean.opportunities[0].evidence_urls == []
+    assert clean.where_to_start.opportunity_number == 3
+
+
+def test_a_word_that_only_starts_like_euro_is_not_an_amount() -> None:
+    draft = opportunities_json([opportunity(1, how_ai_helps="Euroopan unionin säännöt.")])
+    assert not validate.states_euros(Opportunities.model_validate_json(draft))

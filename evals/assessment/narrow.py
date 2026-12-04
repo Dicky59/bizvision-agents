@@ -203,7 +203,7 @@ def _add_health(out: Narrow, case: Case, report: Report, verdict: _HealthList) -
         why = (
             "in healthcare this package receives health data: the notice is required"
             if enforced
-            else f"processes health data ({entry.data_worked_on}) with no GDPR notice"
+            else f"processes special-category data ({entry.data_worked_on}) with no GDPR notice"
         )
         out.add(
             Finding(

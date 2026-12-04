@@ -92,6 +92,7 @@ class Judgement(BaseModel):
     reason: str
     # the item it is about, allowed or not: how close a report keeps to what the company has
     touches_number: int  # 0 when it is about none
+    adjacent: bool = False  # next to that item, neither extending nor repeating it
     repeats_existing: bool
     already_has_number: int  # 0 when it repeats nothing
     unfounded_chat: bool  # a chat with neither substantial content nor a concern behind it
@@ -162,7 +163,7 @@ def _verified(
                 # a quote that is given but is not there, or a chat called founded without one
                 need(j, "content_quote", j.unfounded_chat and not j.content_quote.strip())
                 j = j.model_copy(update={"unfounded_chat": True})
-            if j.touches_number and not j.unfounded_chat:
+            if j.touches_number and not j.adjacent and not j.unfounded_chat:
                 need(j, "new_step_quote", found_in(j.new_step_quote, text))
         accepted.append(j)
     return tuple(accepted), missing

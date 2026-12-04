@@ -22,13 +22,45 @@ from core.ingest.site_crawl import SitePage
 from core.tenants.config import AssessmentConfig, Lang
 
 MIN_OPPORTUNITIES = 3
+MIN_OPPORTUNITIES_SMALLEST = 2  # for 1-4 people a third one tended to be padding
 MAX_OPPORTUNITIES = 5
 MAX_HOURS_PER_WEEK = 40
 MAX_COMPANY_NAME_CHARS = 120
 _MIN_QUOTE_CHARS = 6  # letters and digits
 
+EUROS = re.compile(r"€|\beur(?:o|oa|on|oja|ojen|os)?\b", re.IGNORECASE)
 _URL = re.compile(r"\(?\b(?:https?://|www\.)[^\s)]+\)?", re.IGNORECASE)
 _NOT_ALNUM = re.compile(r"[\W_]+")
+
+
+def min_opportunities(company_size: str) -> int:
+    return MIN_OPPORTUNITIES_SMALLEST if company_size == "1-4" else MIN_OPPORTUNITIES
+
+
+def _priced(o: DraftOpportunity) -> bool:
+    text = (o.process_name, o.why_time_consuming, o.how_ai_helps, o.builds_on_existing)
+    return any(EUROS.search(t) for t in text)
+
+
+def states_euros(draft: Opportunities) -> bool:
+    """Whether the model's own text names money, also a price copied from the site."""
+    closing = (draft.pain_point_note, draft.where_to_start.reason)
+    return any(map(_priced, draft.opportunities)) or any(EUROS.search(t) for t in closing)
+
+
+def without_euros(draft: Opportunities) -> Opportunities:
+    """The draft without whatever states an amount. Opportunities keep their numbers (an empty
+    one is dropped by `build_report`), so that `where_to_start` still points where it did."""
+    items = [
+        o.model_copy(update={"evidence_urls": []}) if _priced(o) else o for o in draft.opportunities
+    ]
+    start = draft.where_to_start
+    if EUROS.search(start.reason):
+        start = start.model_copy(update={"reason": ""})
+    note = "" if EUROS.search(draft.pain_point_note) else draft.pain_point_note
+    return draft.model_copy(
+        update={"opportunities": items, "where_to_start": start, "pain_point_note": note}
+    )
 
 
 def plain_text(text: str) -> str:
@@ -114,7 +146,7 @@ def build_report(
     *,
     has_pain_point: bool,
 ) -> Report | None:
-    """None if fewer than three opportunities hold up."""
+    """None if too few opportunities hold up (`min_opportunities`)."""
     crawled = _crawled(pages)
     names = {p.id: p.name[language] for p in config.packages}
     cap = MAX_HOURS_PER_OPPORTUNITY[company_size]
@@ -124,7 +156,7 @@ def build_report(
         for number, d in enumerate(draft.opportunities, 1)
         if (o := _opportunity(d, crawled, names, cap)) is not None
     ][:MAX_OPPORTUNITIES]
-    if len(kept) < MIN_OPPORTUNITIES:
+    if len(kept) < min_opportunities(company_size):
         return None
     chosen = dict(kept).get(draft.where_to_start.opportunity_number)
     reason = plain_text(draft.where_to_start.reason)

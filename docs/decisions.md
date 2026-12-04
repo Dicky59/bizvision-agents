@@ -470,3 +470,15 @@ Sonnet used the formal plural in Finnish reports despite a rule asking for the i
 ### Step 7 result (2026-12-04)
 - **How the ratings were made:** they were assisted, not independent. Claude in chat proposed a rating for each report, and the owner confirmed or changed it. The gate therefore does not rest on a human reading made without a model's suggestion, and the ratings must not be used as independent ground truth for calibrating a Claude judge.
 - **Gate not met:** good on 10 of 18 real sites (needs 80 %), 3 of 7 holdout (needs 5), 1 invented_fact (needs 0). Good or acceptable: 18 of 18.
+
+### Last tuning round (2026-12-04)
+Owner's decisions. This is the last tuning round for A3; if the new holdout misses the bar, A6 launches with manual approval of every report (spec §11).
+- **Existing tools, structure instead of more sentences:** the profile gives each item `used_by` (company, customers, unclear) and its `functions`, replacing `offered_to_customers`. The report step gets a numbered list and fills `overlaps_already_has` before any text. Links to other providers' apps and booking pages are entries of that list, no longer side signals; only a possible chat stays separate.
+- **Counts:** 2–5 suggestions for 1–4 people; at most one `email_agent` suggestion. Sizing follows the form, not a group the site presents.
+- **Health rule split:** healthcare gets the full rule; others only a payroll rule, widened to special-category data (sickness absences, union membership). The categories named in that rule come from eval cases, so those cases no longer test it on unseen input.
+- **Euro amounts:** one retry; then whatever states an amount is dropped, and the report stands if enough remains. The company summary comes from the profile step and is not covered.
+- **Chat grounding loosened:** all question-and-answer content counts, not only an FAQ.
+- **Judges:** a review step is not a change in work practice; `adjacent` marks an item an opportunity only sits next to, which needs no new-step quote. The cause of the earlier unusable verdict is assumed, not verified.
+- **Detector:** Assiscare (booking) and Groweo (engine **and** its container, as the engine also serves popups and forms) are listed. New weak signals: an unlisted script on a page whose ids or comments name a chat; a link to an unlisted booking provider. On the 18 re-crawled sites they added no false positive and no hit. With the two vendor entries off they catch both on the site they were designed from, which says nothing about unseen sites.
+- **Holdout:** the old seven are tuning sites now. The new five are picked by the owner after the freeze. Gate: 4 of 5 good and 0 invented_fact.
+- **Form question** about what the site already has: A4/A6 backlog (spec §11).

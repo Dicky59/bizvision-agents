@@ -24,7 +24,9 @@ class ExistingCapability(BaseModel):
 
     what: str
     kind: Literal["own_software", "online_service", "self_service", "integration", "automation"]
-    offered_to_customers: bool
+    # who does their own work with it: "customers" when the company only sells or provides it
+    used_by: Literal["company", "customers", "unclear"]
+    functions: list[str]  # what it does, one function per item, as the pages list them
     evidence_url: str
     quote: str
 
@@ -44,6 +46,9 @@ class Profile(BaseModel):
 
 class DraftOpportunity(BaseModel):
     process_name: str
+    # numbers of the `already_has` entries this overlaps. Before the text, so that the model
+    # settles it first; not part of the report
+    overlaps_already_has: list[int]
     why_time_consuming: str
     how_ai_helps: str
     hours_per_week_min: float

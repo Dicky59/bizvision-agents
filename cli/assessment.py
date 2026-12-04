@@ -229,7 +229,7 @@ def _print_result(result: PipelineResult) -> None:
     if result.profile is not None:
         typer.echo("Already has (from the profile, not shown to the visitor):")
         for c in result.profile.existing_digital:
-            offered = ", offered to customers" if c.offered_to_customers else ""
+            offered = f", used by: {c.used_by}"
             typer.echo(_printable(f"  - {c.what} ({c.kind}{offered}) <{c.evidence_url}>"))
         if not result.profile.existing_digital:
             typer.echo("  (nothing found)")

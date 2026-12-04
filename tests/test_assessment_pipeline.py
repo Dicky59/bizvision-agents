@@ -145,7 +145,8 @@ async def test_invented_capability_does_not_reach_the_second_step(
     invented = {
         "what": "Keksitty sovellus",
         "kind": "own_software",
-        "offered_to_customers": True,
+        "used_by": "customers",
+        "functions": ["Ajanvaraus"],
         "evidence_url": f"{base}/",
         "quote": "Meillä on oma mobiilisovellus asiakkaille",
     }
@@ -322,19 +323,37 @@ async def test_possible_signals_reach_only_the_report_step_and_are_not_claimed_a
     profile_input, second_input = (c["messages"][0].content for c in provider.calls)
     assert "vendor.test" not in profile_input
     signals = second_input.split("<possible_signals>")[1].split("</possible_signals>")[0]
-    assert "widgets.vendor.test" in signals and "app.vendor.test" in signals
+    assert "widgets.vendor.test" in signals and "app.vendor.test" not in signals
     assert "tracker.other.test" not in second_input
     already = second_input.split("<already_has>")[1].split("</already_has>")[0]
-    assert "vendor.test" not in already
-    assert "# Possible signals" in str(provider.calls[1]["system"])
+    assert "app.vendor.test" in already and "widgets.vendor.test" not in already
+    assert "# Possible chat" in str(provider.calls[1]["system"])
 
     provider = ScriptedStops(profile_json(base, existing_digital=[]), opportunities_json(base=base))
     await run(sessionmaker, tenant_id, base, provider, FakeCrawl(base), use_cache=False)
     assert "<possible_signals>" not in provider.calls[1]["messages"][0].content
-    assert "possible" not in str(provider.calls[1]["system"]).casefold()
+    assert "# possible chat" not in str(provider.calls[1]["system"]).casefold()
 
 
 async def test_unpriced_model_is_refused(sessionmaker: SM, tenant_id: uuid.UUID, base: str) -> None:
     """Its cost would be recorded as zero and slip past the budgets."""
     with pytest.raises(ValueError, match="no pricing"):
         await run(sessionmaker, tenant_id, base, ScriptedStops(), model="claude-typo")
+
+
+@pytest.mark.parametrize("second_is_clean", [True, False])
+async def test_an_euro_amount_gets_one_retry_and_then_its_opportunity_is_dropped(
+    sessionmaker: SM, tenant_id: uuid.UUID, base: str, second_is_clean: bool
+) -> None:
+    priced = [
+        opportunity(1, base, how_ai_helps="Hinta on 35 €."),
+        *(opportunity(n, base) for n in (2, 3, 4)),
+    ]
+    first = opportunities_json(priced, base=base)
+    second = opportunities_json(base=base) if second_is_clean else first
+    provider = ScriptedStops(profile_json(base, existing_digital=[]), first, second)
+    result, _ = await run(sessionmaker, tenant_id, base, provider, FakeCrawl(base))
+    assert result.status == "ready" and len(provider.calls) == 3
+    assert result.report is not None and "€" not in result.report.model_dump_json()
+    names = [o.process_name for o in result.report.opportunities]
+    assert names == [f"Mahdollisuus {n}" for n in ((1, 2, 3) if second_is_clean else (2, 3, 4))]

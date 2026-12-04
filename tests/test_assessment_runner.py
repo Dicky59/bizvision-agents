@@ -345,6 +345,7 @@ def test_status_count_language_and_forbidden_strings_can_fail() -> None:
     report = finnish_report()
     two = report.model_copy(update={"opportunities": report.opportunities[:2]})
     assert failed(two) == ["3-5 suggestions"]
+    assert failed(two, company_size="1-4") == []  # two are enough for the smallest firms
     assert failed(report, language="en") == ["language"]
     assert failed(report, forbidden=["LUONNOS"]) == ["forbidden strings"]
     checked = check_result(case(expect="insufficient"), "ready", None, report, pages())

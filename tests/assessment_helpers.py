@@ -40,7 +40,8 @@ def profile_json(base: str = BASE, **patch: Any) -> str:
             {
                 "what": "Verkkoajanvaraus",
                 "kind": "self_service",
-                "offered_to_customers": True,
+                "used_by": "customers",
+                "functions": ["Ajanvaraus"],
                 "evidence_url": f"{base}/palvelut",
                 "quote": "Huoltoaika varataan verkossa ajanvarauksessa.",
             }
@@ -53,11 +54,12 @@ def profile_json(base: str = BASE, **patch: Any) -> str:
 def opportunity(n: int, base: str = BASE, **patch: Any) -> dict[str, Any]:
     return {
         "process_name": f"Mahdollisuus {n}",
+        "overlaps_already_has": [],
         "why_time_consuming": "Tarjouspyyntöihin vastataan tyypillisesti käsin.",
         "how_ai_helps": "Tekoäly laatii luonnoksen, ja ihminen hyväksyy sen.",
         "hours_per_week_min": 1,
         "hours_per_week_max": 3,
-        "package": "email_agent",
+        "package": "email_agent" if n == 1 else "custom",  # one email agent at most
         "builds_on_existing": "",
         "evidence_urls": [f"{base}/palvelut"],
     } | patch

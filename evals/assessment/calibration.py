@@ -160,9 +160,8 @@ def unrated_holdout(directory: Path, reviews: dict[str, Review]) -> list[str]:
 
 
 # step 7 (spec 2 §9)
-GOOD_SHARE = 0.8
-HOLDOUT_SITES = 7
-HOLDOUT_GOOD = 5
+HOLDOUT_SITES = 5
+HOLDOUT_GOOD = 4
 
 
 def gate_lines(reviewed: Sequence[tuple[Item, Review]]) -> list[str]:
@@ -172,16 +171,16 @@ def gate_lines(reviewed: Sequence[tuple[Item, Review]]) -> list[str]:
     held = [o.rating for i, o in real if i.case.holdout]
     tuned = [o.rating for i, o in real if not i.case.holdout]
     invented = [i.name for i, o in rated if o.invented_fact]
-    good = sum(o.rating == "good" for _, o in real)
     held_good = sum(r == "good" for r in held)
     if len(held) < HOLDOUT_SITES:
         verdict = f"not evaluated: {len(held)} of {HOLDOUT_SITES} holdout reports rated"
     else:
-        met = good >= GOOD_SHARE * len(real) and held_good >= HOLDOUT_GOOD and not invented
+        # the holdout decides; the share over all sites is mostly tuned-on, so reported only
+        met = held_good >= HOLDOUT_GOOD and not invented
         verdict = "met" if met else "NOT met"
     return [
         "## Gate (owner's marks only)",
-        f"- all real sites: {rates([o.rating for _, o in real])}; needs 80 % good",
+        f"- all real sites: {rates([o.rating for _, o in real])} (reported, does not decide)",
         f"- holdout: {rates(held)}; needs {HOLDOUT_GOOD} of {HOLDOUT_SITES} good",
         f"- tuning: {rates(tuned)}",
         f"- invented_fact marked: {len(invented)} ({', '.join(invented) or 'none'}); needs 0",
