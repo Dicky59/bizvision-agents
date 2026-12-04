@@ -204,7 +204,7 @@ Planned only; built in A4–A6 if the bar is missed. No further prompt tuning.
 
 - **Config:** `assessment.review_required: bool` per tenant. Turning it off later needs no code change.
 - **Status:** `writing → in_review → ready`, or `rejected`. Migration: `reviewed_at`, `review_note`.
-- **Nothing model-written reaches the visitor before approval**, the preview included. The form and progress pages say the report comes by email, within one working day, instead of "1–2 minutes". Unlock details (name, email, checkboxes) are therefore asked on the form.
+- **Nothing model-written reaches the visitor before approval**, the preview included. The form and progress pages say the report comes "by email within one working day", instead of "1–2 minutes", and that "an expert reviews every report" (owner, 2026-12-04: shown as a selling point; both texts only while `review_required` is on). Unlock details (name, email, checkboxes) are therefore asked on the form.
 - **Operator:** a notification to the handoff address per waiting report, then `bv assessment review list | show | approve | reject`. Approve may drop single suggestions and may not edit text; code refuses if fewer than the minimum remain.
 - **Rejected:** the visitor gets a fixed text offering the audit.
 - **Retention:** the report's retention starts at approval; an unreviewed one expires after 7 days.

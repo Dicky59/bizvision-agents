@@ -483,3 +483,4 @@ Owner's decisions. This is the last tuning round for A3; if the new holdout miss
 - **Holdout:** the old seven are tuning sites now. The new five are picked by the owner after the freeze. Gate: 4 of 5 good and 0 invented_fact.
 - **Form question** about what the site already has: A4/A6 backlog (spec §11).
 - **Profile token limit** raised from 5000 to 8000 before the first run with `functions`: a cap, not a cost, unless used.
+- **Checks before the freeze:** the synthetic chat case proposed a chat assistant in 0 of 10 runs, so the looser grounding added none there. A smoke run on five tuning sites had no cut-off, invalid or unparsed reply (all ready, EUR 0.122 average, 0.168 max). Quality findings from it were left unfixed, by the owner's rule for that run: one report had two `email_agent` suggestions, and the judge marked two suggestions of that report as proposing what exists. One report stated a euro amount in both attempts and lost what stated it.
