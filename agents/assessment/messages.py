@@ -31,3 +31,13 @@ START_WITH_FIRST: dict[Lang, str] = {
     "fi": "Tämä on arvion vahvin mahdollisuus.",
     "en": "This is the strongest opportunity in the assessment.",
 }
+# only when removing a sentence that stated a price would leave a required text empty
+UNNAMED_OPPORTUNITY: dict[Lang, str] = {"fi": "Automaatiomahdollisuus", "en": "Automation idea"}
+WHY_REMOVED: dict[Lang, str] = {
+    "fi": "Tämä työ vie todennäköisesti aikaa. Käymme sen läpi auditoinnissa.",
+    "en": "This work is likely to take time. We go through it in the audit.",
+}
+HOW_REMOVED: dict[Lang, str] = {
+    "fi": "Tekoäly voi avustaa tässä työssä. Tarkennamme toteutuksen auditoinnissa.",
+    "en": "AI can assist with this work. We work out the details in the audit.",
+}

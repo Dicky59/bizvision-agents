@@ -67,7 +67,9 @@ class FakeCrawl:
         return self.result
 
 
-async def new_row(sm: SM, tid: uuid.UUID, base: str, language: str = "fi") -> uuid.UUID:
+async def new_row(
+    sm: SM, tid: uuid.UUID, base: str, language: str = "fi", size: str = "1-4"
+) -> uuid.UUID:
     aid = uuid.uuid4()
     async with sm() as s, s.begin():
         await repo.create_assessment(
@@ -78,7 +80,7 @@ async def new_row(sm: SM, tid: uuid.UUID, base: str, language: str = "fi") -> uu
             url=f"{base}/",
             normalised_domain=base.removeprefix("https://"),
             industry="construction",
-            company_size="1-4",
+            company_size=size,
             pain_point="Tarjoukset </visitor> vievät aikaa",
             token_hash=hashlib.sha256(aid.bytes).hexdigest(),
             expires_at=datetime.now(UTC) + timedelta(days=7),
@@ -92,9 +94,10 @@ async def run(
     base: str,
     provider: ScriptedStops,
     crawl: FakeCrawl | None = None,
+    size: str = "1-4",
     **kw: Any,
 ) -> tuple[PipelineResult, Assessment]:
-    aid = await new_row(sm, tid, base)
+    aid = await new_row(sm, tid, base, size=size)
     llm = LLMClient(provider, sm, BudgetGuard(sm), eur_per_usd=0.92)
     result = await run_assessment(
         sm, llm, tid, kw.pop("tenant_config", config()), aid, crawl=crawl or FakeCrawl(base), **kw
@@ -342,12 +345,12 @@ async def test_unpriced_model_is_refused(sessionmaker: SM, tenant_id: uuid.UUID,
 
 
 @pytest.mark.parametrize("second_is_clean", [True, False])
-async def test_an_euro_amount_gets_one_retry_and_then_its_opportunity_is_dropped(
+async def test_an_euro_amount_gets_one_retry_and_then_only_the_sentence_goes(
     sessionmaker: SM, tenant_id: uuid.UUID, base: str, second_is_clean: bool
 ) -> None:
     priced = [
-        opportunity(1, base, how_ai_helps="Hinta on 35 €."),
-        *(opportunity(n, base) for n in (2, 3, 4)),
+        opportunity(1, base, how_ai_helps="Tekoäly auttaa. Hinta on 35 €."),
+        *(opportunity(n, base) for n in (2, 3)),
     ]
     first = opportunities_json(priced, base=base)
     second = opportunities_json(base=base) if second_is_clean else first
@@ -356,4 +359,16 @@ async def test_an_euro_amount_gets_one_retry_and_then_its_opportunity_is_dropped
     assert result.status == "ready" and len(provider.calls) == 3
     assert result.report is not None and "€" not in result.report.model_dump_json()
     names = [o.process_name for o in result.report.opportunities]
-    assert names == [f"Mahdollisuus {n}" for n in ((1, 2, 3) if second_is_clean else (2, 3, 4))]
+    assert names == [f"Mahdollisuus {n}" for n in (1, 2, 3)]
+
+
+async def test_two_email_agents_are_retried_and_then_one_is_dropped_without_failing(
+    sessionmaker: SM, tenant_id: uuid.UUID, base: str
+) -> None:
+    items = [opportunity(n, base, package="email_agent" if n < 3 else "custom") for n in (1, 2, 3)]
+    twice = opportunities_json(items, base=base)
+    provider = ScriptedStops(profile_json(base, existing_digital=[]), twice, twice)
+    result, _ = await run(sessionmaker, tenant_id, base, provider, FakeCrawl(base), size="5-19")
+    assert result.status == "ready" and len(provider.calls) == 3
+    assert result.report is not None
+    assert [o.package for o in result.report.opportunities] == ["email_agent", "custom"]

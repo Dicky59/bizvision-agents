@@ -30,6 +30,12 @@ _MIN_QUOTE_CHARS = 6  # letters and digits
 
 EUROS = re.compile(r"€|\beur(?:o|oa|on|oja|ojen|os)?\b", re.IGNORECASE)
 _URL = re.compile(r"\(?\b(?:https?://|www\.)[^\s)]+\)?", re.IGNORECASE)
+# before a capital only, so that "n. 500 euroa" stays one sentence
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-ZÅÄÖ])")
+_AMOUNT = re.compile(
+    r"\d(?:[\d .,–-]*\d)?\s*(?:€|eur(?:o|oa|on|oja|ojen|os)?\b)|€\s*\d(?:[\d .,]*\d)?",
+    re.IGNORECASE,
+)
 _NOT_ALNUM = re.compile(r"[\W_]+")
 
 
@@ -48,19 +54,63 @@ def states_euros(draft: Opportunities) -> bool:
     return any(map(_priced, draft.opportunities)) or any(EUROS.search(t) for t in closing)
 
 
-def without_euros(draft: Opportunities) -> Opportunities:
-    """The draft without whatever states an amount. Opportunities keep their numbers (an empty
-    one is dropped by `build_report`), so that `where_to_start` still points where it did."""
-    items = [
-        o.model_copy(update={"evidence_urls": []}) if _priced(o) else o for o in draft.opportunities
-    ]
+def _without_priced_sentences(text: str) -> str:
+    return " ".join(s for s in _SENTENCE_END.split(text) if not EUROS.search(s))
+
+
+def _without_amount(name: str) -> str:
+    """A name is not made of sentences, so only the amount itself goes."""
+    return " ".join(EUROS.sub("", _AMOUNT.sub("", name)).split()).strip(" ,:;-–()")
+
+
+def without_euros(draft: Opportunities, language: Lang) -> Opportunities:
+    """The draft without the sentences that state an amount. No opportunity is lost: a required
+    text that had no other sentence gets a fixed one."""
+
+    def clean(o: DraftOpportunity) -> DraftOpportunity:
+        if not _priced(o):
+            return o
+        name, why, how = o.process_name, o.why_time_consuming, o.how_ai_helps
+        if EUROS.search(name):
+            name = _without_amount(name) or messages.UNNAMED_OPPORTUNITY[language]
+        if EUROS.search(why):
+            why = _without_priced_sentences(why) or messages.WHY_REMOVED[language]
+        if EUROS.search(how):
+            how = _without_priced_sentences(how) or messages.HOW_REMOVED[language]
+        return o.model_copy(
+            update={
+                "process_name": name,
+                "why_time_consuming": why,
+                "how_ai_helps": how,
+                "builds_on_existing": _without_priced_sentences(o.builds_on_existing),
+            }
+        )
+
     start = draft.where_to_start
-    if EUROS.search(start.reason):
-        start = start.model_copy(update={"reason": ""})
-    note = "" if EUROS.search(draft.pain_point_note) else draft.pain_point_note
     return draft.model_copy(
-        update={"opportunities": items, "where_to_start": start, "pain_point_note": note}
+        update={
+            "opportunities": [clean(o) for o in draft.opportunities],
+            "where_to_start": start.model_copy(
+                update={"reason": _without_priced_sentences(start.reason)}
+            ),
+            "pain_point_note": _without_priced_sentences(draft.pain_point_note),
+        }
     )
+
+
+def repeats_email_agent(draft: Opportunities) -> bool:
+    return sum(o.package == "email_agent" for o in draft.opportunities) > 1
+
+
+def _one_email_agent(
+    kept: list[tuple[int, Opportunity]], preferred: int
+) -> list[tuple[int, Opportunity]]:
+    """One email agent per report: the one the model says to start with, else the first."""
+    emails = [number for number, o in kept if o.package == "email_agent"]
+    if len(emails) < 2:
+        return kept
+    stays = preferred if preferred in emails else emails[0]
+    return [(n, o) for n, o in kept if o.package != "email_agent" or n == stays]
 
 
 def plain_text(text: str) -> str:
@@ -145,18 +195,22 @@ def build_report(
     company_size: str,
     *,
     has_pain_point: bool,
+    minimum: int | None = None,
 ) -> Report | None:
-    """None if too few opportunities hold up (`min_opportunities`)."""
+    """None if too few opportunities hold up (`minimum`, by default `min_opportunities`).
+    A second `email_agent` suggestion is dropped."""
     crawled = _crawled(pages)
     names = {p.id: p.name[language] for p in config.packages}
     cap = MAX_HOURS_PER_OPPORTUNITY[company_size]
     # (the model's 1-based number, the opportunity)
-    kept = [
+    valid = [
         (number, o)
         for number, d in enumerate(draft.opportunities, 1)
         if (o := _opportunity(d, crawled, names, cap)) is not None
-    ][:MAX_OPPORTUNITIES]
-    if len(kept) < min_opportunities(company_size):
+    ]
+    start = draft.where_to_start.opportunity_number
+    kept = _one_email_agent(valid, start)[:MAX_OPPORTUNITIES]
+    if len(kept) < (minimum or min_opportunities(company_size)):
         return None
     chosen = dict(kept).get(draft.where_to_start.opportunity_number)
     reason = plain_text(draft.where_to_start.reason)

@@ -2,7 +2,7 @@
 
 import pytest
 
-from agents.assessment import inputs, validate
+from agents.assessment import inputs, messages, validate
 from agents.assessment.industries import COMPANY_SIZES, MAX_HOURS_PER_OPPORTUNITY
 from agents.assessment.schemas import Opportunities, Profile
 from core.ingest.features import DetectedFeature
@@ -313,18 +313,45 @@ def test_two_opportunities_are_enough_only_for_the_smallest_firms(size: str, eno
 
 
 @pytest.mark.parametrize(
-    "text", ["Se maksaa 35 € kerralta.", "Hinta on 40 euroa.", "Maksu 20 EUR."]
+    "text", ["Se maksaa 35 € kerralta.", "Hinta on n. 40 euroa.", "Maksu 20 EUR."]
 )
-def test_euro_amounts_are_found_and_can_be_dropped(text: str) -> None:
-    items = [opportunity(1, how_ai_helps=text), *(opportunity(n) for n in (2, 3, 4))]
+def test_only_the_sentence_with_an_amount_is_dropped(text: str) -> None:
+    both = f"Tekoäly laatii luonnoksen. {text} Ihminen hyväksyy."
+    items = [opportunity(1, how_ai_helps=both), *(opportunity(n) for n in (2, 3))]
     draft = Opportunities.model_validate_json(opportunities_json(items, start=3, note=text))
     assert validate.states_euros(draft)
-    clean = validate.without_euros(draft)
-    assert not validate.states_euros(
-        clean.model_copy(update={"opportunities": clean.opportunities[1:]})
+    clean = validate.without_euros(draft, "fi")
+    assert not validate.states_euros(clean)
+    assert clean.opportunities[0].how_ai_helps == "Tekoäly laatii luonnoksen. Ihminen hyväksyy."
+    assert clean.opportunities[0].evidence_urls == draft.opportunities[0].evidence_urls
+    assert clean.pain_point_note == "" and clean.where_to_start.opportunity_number == 3
+
+
+def test_a_suggestion_that_is_all_amount_still_stays() -> None:
+    priced = opportunity(
+        1,
+        process_name="Laskut (35 €)",
+        why_time_consuming="Se maksaa 35 €.",
+        how_ai_helps="Hinta on 40 euroa.",
     )
-    assert clean.pain_point_note == "" and clean.opportunities[0].evidence_urls == []
-    assert clean.where_to_start.opportunity_number == 3
+    items = [priced, *(opportunity(n) for n in (2, 3))]
+    clean = validate.without_euros(
+        Opportunities.model_validate_json(opportunities_json(items)), "fi"
+    )
+    assert not validate.states_euros(clean)
+    first = clean.opportunities[0]
+    assert first.process_name == "Laskut"
+    assert first.why_time_consuming == messages.WHY_REMOVED["fi"]
+    assert first.how_ai_helps == messages.HOW_REMOVED["fi"]
+
+
+@pytest.mark.parametrize(("start", "stays"), [(1, 1), (2, 2), (3, 1)])
+def test_a_second_email_agent_is_dropped(start: int, stays: int) -> None:
+    items = [opportunity(n, package="email_agent" if n < 3 else "custom") for n in (1, 2, 3, 4)]
+    result = report(items, start=start)
+    assert result is not None
+    names = [o.process_name for o in result.opportunities]
+    assert names == [f"Mahdollisuus {n}" for n in (stays, 3, 4)]
 
 
 def test_a_word_that_only_starts_like_euro_is_not_an_amount() -> None:

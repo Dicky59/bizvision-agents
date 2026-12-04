@@ -97,7 +97,7 @@ async def write_report(
         if block is not None
     )
 
-    def build(draft: Opportunities) -> Report | None:
+    def build(draft: Opportunities, minimum: int | None = None) -> Report | None:
         return validate.build_report(
             profile,
             draft,
@@ -106,11 +106,12 @@ async def write_report(
             language,
             visitor.company_size,
             has_pain_point=bool((visitor.pain_point or "").strip()),
+            minimum=minimum,
         )
 
     readable = False
     last_error: InvalidOutput | None = None
-    priced: Opportunities | None = None  # a draft held back only for its euro amounts
+    held: list[Opportunities] = []  # drafts that may still make a report if the retry fails
     for attempt in range(1, ATTEMPTS + 1):
         try:
             draft = await structured_call(
@@ -128,14 +129,22 @@ async def write_report(
         readable = True
         if validate.states_euros(draft):
             log.warning("assessment %s attempt %d: euro amount", ctx.assessment_id, attempt)
-            priced = draft
+            held.append(validate.without_euros(draft, language))
             continue
         if (report := build(draft)) is not None:
             return report
+        if validate.repeats_email_agent(draft):
+            held.append(draft)
         log.warning("assessment %s attempt %d: too few valid", ctx.assessment_id, attempt)
-    # the retry did no better: what states no amount may still make a report
-    if priced is not None and (report := build(validate.without_euros(priced))) is not None:
-        return report
+    # the retry did no better
+    for draft in reversed(held):
+        if (report := build(draft)) is not None:
+            return report
+    # dropping a second email agent must not tell the visitor that the site said too little
+    for draft in reversed(held):
+        if validate.repeats_email_agent(draft):
+            if (report := build(draft, validate.MIN_OPPORTUNITIES_SMALLEST)) is not None:
+                return report
     if not readable and last_error is not None:
         raise last_error
     return None
