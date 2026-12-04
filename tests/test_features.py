@@ -502,3 +502,32 @@ def test_a_listed_booking_vendor_is_detected() -> None:
     assert [(f.kind, f.vendor, f.certainty) for f in features] == [
         ("booking", "Assiscare", "detected")
     ]
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<a href="https://outlook.office.com/book/aika@firma.fi/?x">Varaa</a>',
+        r'<script>d = [{"url":"https:\/\/outlook.office.com\/book\/aika@firma.fi\/"}];</script>',
+    ],
+)
+def test_microsoft_bookings_is_found_in_a_link_or_in_a_themes_script(html: str) -> None:
+    assert ("booking", "Microsoft Bookings") in found(html)
+
+
+def test_outlook_itself_is_not_booking() -> None:
+    html = '<a href="https://outlook.office.com/mail/">Posti</a>'
+    assert not [f for f in everything(html) if f.kind == "booking"]
+
+
+@pytest.mark.parametrize("attribute", ["src", "data-src"])
+def test_a_frame_on_a_booking_page_is_a_possible_booking(attribute: str) -> None:
+    html = f'<iframe {attribute}="https://oma.firma.fi/embed"></iframe>'
+    on_booking_page = weak(html, "https://www.firma.fi/yhteys/ajanvaraus/")
+    assert ("booking", "oma.firma.fi") in on_booking_page
+    assert ("booking", "oma.firma.fi") not in weak(html, "https://www.firma.fi/tuotteet/")
+
+
+def test_a_map_on_a_booking_page_is_not_booking() -> None:
+    html = '<iframe src="https://www.google.com/maps/embed?x"></iframe>'
+    assert not weak(html, "https://www.firma.fi/ajanvaraus/")

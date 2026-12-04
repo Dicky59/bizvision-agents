@@ -135,7 +135,7 @@ _POSSIBLE_CHAT = "possible chat widget from an unrecognised provider"
 # links: they join the "already has" list as entries of unknown use
 _LINKS: dict[str, str] = {
     "tool": "A linked app of another provider",
-    "booking": "A link to online booking at another provider",
+    "booking": "A link to, or an embedded frame of, online booking in another system",
 }
 LINK_KIND = "link to another provider"
 

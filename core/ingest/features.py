@@ -21,7 +21,9 @@ A list of vendors always lags behind, so there are two weaker signals next to it
 - an unlisted third-party script on a page whose element ids or comments name a chat: "possible
   chat";
 - a link to an unlisted provider's booking page (`booking.`, `ajanvaraus`, or a link that says
-  "Varaa aika"): "possible booking".
+  "Varaa aika"): "possible booking";
+- on a page that is itself for booking, an embedded frame from another address (the company's
+  own subdomain included) that is not a known service: "possible booking".
 
 Every other third-party script host that is not a known analytics, consent or CDN service is
 listed (kind `script`) so that the owner can look at it. A script whose host, path or markup
@@ -138,6 +140,11 @@ _BOOKING: tuple[tuple[str, str], ...] = (
     ("Varaa.com", "varaa.com"),
     ("Assiscare", "booking.assiscare.com"),
 )
+# Microsoft Bookings shares its host with Outlook, so only these paths count. Found live as
+# `/book/<calendar>@<domain>/`; the office365 host is the same product, not seen live.
+_MS_BOOKINGS = re.compile(r"https://outlook\.office(?:365)?\.com/book/[^/\s\"'<>]+@", re.I)
+# a page that is for booking, by its path and title
+_BOOKING_PAGE = re.compile(r"ajanvaraus|varaa[\s-]*aika|booking|book[\s-]*an[\s-]*appointment")
 # a vendor's own pages, linked from articles: not the company's booking page
 _VENDOR_PAGES = ("/blog", "/help", "/docs", "/pricing", "/about", "/legal", "/privacy", "/terms")
 # form services, embedded or linked; these forms have no <form> element of their own
@@ -281,6 +288,15 @@ def _booking(base: str, address: str, *, is_link: bool) -> str | None:
             return None  # "powered by", or a mention of the vendor
         return vendor
     return None
+
+
+def _embedded_host(base: str, frame: lxml_html.HtmlElement) -> str | None:
+    """The host of a frame from another address that is no listed vendor or plain service."""
+    address = frame.get("data-src") or frame.get("src")
+    split = _split(base, address) if address else None
+    if split is None or split[0] in ("", (urlsplit(base).hostname or "").lower()):
+        return None
+    return None if _is_known(base, split[0]) else split[0]
 
 
 def _words(*values: str | None) -> str:
@@ -437,12 +453,19 @@ def detect(tree: lxml_html.HtmlElement, page_url: str, title: str) -> tuple[Dete
                 for host in {h.lower() for h in _ASSIGNED_SRC.findall(code)}:
                     if _third_party(page_url, host) and not _is_known(page_url, host):
                         unlisted_hosts[host] = True  # injected by the page's own code
+            # some themes keep their link targets in a script, with escaped slashes
+            if _MS_BOOKINGS.search(code.replace("\\/", "/")):
+                add("booking", vendor="Microsoft Bookings")
             for vendor, snippet in _CHAT_SNIPPETS:
                 if snippet in code:
                     add("chat", vendor=vendor)
             for vendor, snippet in _FORM_SNIPPETS:
                 if snippet in code:
                     add("form", purpose=page_purpose, vendor=vendor)
+    if _BOOKING_PAGE.search(page):
+        for frame in tree.xpath("//iframe"):
+            if host := _embedded_host(page_url, frame):
+                add("booking", vendor=host, certainty="possible")
     ids = tree.xpath("//*/@id")
     for vendor, engine, prefix in _CHAT_CONTAINERS:
         if engine in script_hosts and any(i.startswith(prefix) for i in ids):
@@ -462,6 +485,9 @@ def detect(tree: lxml_html.HtmlElement, page_url: str, title: str) -> tuple[Dete
         add("chat", vendor=UNKNOWN_VENDOR, certainty="possible")
     for link in tree.xpath("//a[@href]"):
         address = link.get("href")
+        if _MS_BOOKINGS.match(address.strip()):
+            add("booking", vendor="Microsoft Bookings")
+            continue
         if host := _booking_host(page_url, address, " ".join(link.text_content().split())):
             add("booking", vendor=host, certainty="possible")
         elif host := _login_host(page_url, address):

@@ -496,3 +496,11 @@ Owner's decisions. This is the last tuning round for A3; if the new holdout miss
 - **One `email_agent` per report, in code:** the one named in "where to start" stays, else the first. If that leaves fewer than the minimum, the step is retried; if the retry does no better, the report stands with at least 2 suggestions, also above the 1-4 size class. A visitor must not be told the site said too little because the model repeated itself. Text elsewhere in the report may still refer to a dropped suggestion.
 - **Not tried against real model runs.**
 
+### Detector review (2026-12-04)
+- **Both suspected misses confirmed** in the raw HTML: a healthcare site embeds its booking system from its own subdomain in a frame on its booking pages; a law firm uses Microsoft Bookings, with the links kept in a theme's script.
+- **Added:** Microsoft Bookings (`outlook.office.com/book/<calendar>@…`, in a link or a script; the `office365.com` host is assumed to behave the same, not seen live). A weak signal: on a page that is for booking (path or title), a frame from another address that is no known service is a **possible booking**. Assiscare and Groweo were already listed (last tuning round).
+- **Measured on all 23 snapshot sites** (raw HTML fetched again from the snapshot pages), before and after: exactly two additions, one per confirmed miss, nothing removed. Since both rules were written from those two sites, this shows no false positive on these sites and says nothing about recall on unseen ones.
+- **Earlier weak signals** (link to an unlisted booking provider; unlisted script on a page that names a chat): no hit on any of the 23.
+- **Known miss, left:** one site's own booking system on its own domain, drawn by script, reached by links such as "book online". Only link text shows it, and the detector does not read prose; the profile step does read it.
+- The frozen eval snapshots are not rewritten, so eval runs on them still see the old features.
+
