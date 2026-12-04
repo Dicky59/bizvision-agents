@@ -192,7 +192,7 @@ Scoring per report:
 
 - **A1 — Data + crawl:** SSRF IP pinning and visitor-URL checks, crawler options (deadline, priority, limits, outcomes), migration, crawl cache, assessment repository (tenant isolation tests), retention and erasure, `bv assessment crawl --url` (dry run: no database, no API keys).
 - **A2 — Pipeline:** `assessment:` config block, structured output in `core/llm`, per-assessment usage, assessment budget, profile + opportunities prompts, schemas, validation, insufficient path, `bv assessment run`.
-- **A3 — Evals:** eval set, runner, frozen snapshots, detected site features (forms, chat and booking widgets); evaluate Sonnet's quality (no model comparison); **owner reviews reports and tunes prompts**. Gate: launch bar met.
+- **A3 — Evals:** eval set, runner, frozen snapshots, detected site features (forms, chat and booking widgets); evaluate Sonnet's quality (no model comparison); **owner reviews reports and tunes prompts**. Gate: launch bar met. **Closed 2026-12-04: gate met** (new holdout 5/5 good, 0 invented facts, owner's blind marks; ADR-013).
 - **A4 backlog, form question** (decided 2026-12-04; website part in A6): an optional multi-select, "does the site already have": chat, online booking, client portal, newsletter, other. Data model: `assessments.visitor_has` (text array, nullable, from a fixed list; no free text), in the migration, the create endpoint and its tests. Pipeline: each answer joins `already_has` as the most trusted source, marked as the visitor's own statement; a ticked chat rules out a chat assistant, a ticked booking rules out booking. The detector still runs, and an unticked box proves nothing. Website: the field on both form pages, with locale strings and a privacy-notice check.
 - **A4 — API + jobs:** endpoints (including the token-only lookup), background runner (2 concurrent, restart recovery), polling, unlock and gating, rate limits, DB-counted daily cap and recipient limits, token handling, CORS changes, admin listing.
 - **A5 — Emails:** report email, lead notification, reminder job, unsubscribe. `notify-pending` and lead notification must dispatch by `source` (today they assume chat leads). Unsubscribe uses a confirm page with POST, because mail scanners follow GET links; consider `List-Unsubscribe` headers.
@@ -200,7 +200,7 @@ Scoring per report:
 
 ### Fallback if A3's last holdout run misses the bar: manual approval
 
-Planned only; built in A4–A6 if the bar is missed. No further prompt tuning.
+**Not needed: the bar was met (2026-12-04).** Not built; kept as a plan in case review is wanted later.
 
 - **Config:** `assessment.review_required: bool` per tenant. Turning it off later needs no code change.
 - **Status:** `writing → in_review → ready`, or `rejected`. Migration: `reviewed_at`, `review_note`.

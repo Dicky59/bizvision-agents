@@ -484,3 +484,10 @@ Owner's decisions. This is the last tuning round for A3; if the new holdout miss
 - **Form question** about what the site already has: A4/A6 backlog (spec §11).
 - **Profile token limit** raised from 5000 to 8000 before the first run with `functions`: a cap, not a cost, unless used.
 - **Checks before the freeze:** the synthetic chat case proposed a chat assistant in 0 of 10 runs, so the looser grounding added none there. A smoke run on five tuning sites had no cut-off, invalid or unparsed reply (all ready, EUR 0.122 average, 0.168 max). Quality findings from it were left unfixed, by the owner's rule for that run: one report had two `email_agent` suggestions, and the judge marked two suggestions of that report as proposing what exists. One report stated a euro amount in both attempts and lost what stated it.
+
+### A3 closed: gate met (2026-12-04)
+- **Result on the new holdout** (five sites picked after the freeze, code at tag `a3-freeze`, blind run, one run each): good 5 of 5 (needs 4), invented_fact 0 (needs 0). **Gate met.** Unsupported claims: 1 of 5 reports. Cost EUR 0.116 average, 0.198 max (one report needed retries for a euro amount).
+- **How the ratings were made:** the owner rated all five alone, before anyone else saw the reports. Claude reviewed them afterwards and agreed. The agreement is not independent evidence; the gate rests on the owner's marks. No judge ran before the rating.
+- **Consequence:** A3 is closed. The manual-approval fallback (spec §11) is not built. The five sites are tuning data from now on, so a later quality claim needs new unseen sites.
+- **Owner's notes, no rating changed:** one retail report's chat suggestion was called unfounded by the chat criterion (no FAQ), although a large product catalogue with descriptions should count as grounding (to be changed after closing). One property report's pain point note overstates coverage slightly (decisions of the board stay with the manager). The same report repeats a missing-hyphen compound typo four times, which the proofreading judge did not catch.
+
