@@ -14,7 +14,7 @@ from core.tenants.config import AssessmentConfig, Lang
 log = logging.getLogger(__name__)
 
 ATTEMPTS = 2  # one retry
-PROFILE_MAX_TOKENS = 5000
+PROFILE_MAX_TOKENS = 8000  # functions per item: one profile used 3900 of 5000 without them
 OPPORTUNITIES_MAX_TOKENS = 6000
 
 

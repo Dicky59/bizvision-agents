@@ -482,3 +482,4 @@ Owner's decisions. This is the last tuning round for A3; if the new holdout miss
 - **Detector:** Assiscare (booking) and Groweo (engine **and** its container, as the engine also serves popups and forms) are listed. New weak signals: an unlisted script on a page whose ids or comments name a chat; a link to an unlisted booking provider. On the 18 re-crawled sites they added no false positive and no hit. With the two vendor entries off they catch both on the site they were designed from, which says nothing about unseen sites.
 - **Holdout:** the old seven are tuning sites now. The new five are picked by the owner after the freeze. Gate: 4 of 5 good and 0 invented_fact.
 - **Form question** about what the site already has: A4/A6 backlog (spec §11).
+- **Profile token limit** raised from 5000 to 8000 before the first run with `functions`: a cap, not a cost, unless used.
