@@ -466,3 +466,7 @@ Sonnet used the formal plural in Finnish reports despite a rule asking for the i
 - **invented_fact and the rubric are not run in step 7** (`bv evals judge --no-invented-fact --no-rubric`). The code stays. The known-bad set belongs to the rubric and is off with it.
 - **At most one `assistant` suggestion per report:** the product is one assistant per site. Prompt rule and an automatic check; code deletes nothing.
 - **Open, after step 7, not before:** review chat detection properly. A fourth chat widget was missed, and in production a miss means proposing a chat to a company that has one. The detector is not touched before step 7: the site that showed it is holdout.
+
+### Step 7 result (2026-12-04)
+- **How the ratings were made:** they were assisted, not independent. Claude in chat proposed a rating for each report, and the owner confirmed or changed it. The gate therefore does not rest on a human reading made without a model's suggestion, and the ratings must not be used as independent ground truth for calibrating a Claude judge.
+- **Gate not met:** good on 10 of 18 real sites (needs 80 %), 3 of 7 holdout (needs 5), 1 invented_fact (needs 0). Good or acceptable: 18 of 18.
