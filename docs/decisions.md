@@ -504,3 +504,7 @@ Owner's decisions. This is the last tuning round for A3; if the new holdout miss
 - **Known miss, left:** one site's own booking system on its own domain, drawn by script, reached by links such as "book online". Only link text shows it, and the detector does not read prose; the profile step does read it.
 - The frozen eval snapshots are not rewritten, so eval runs on them still see the old features.
 
+### Product catalogue as chat grounding (2026-12-04)
+- **Owner's decision, after A3 closed:** for a seller of goods, a large product catalogue with descriptions grounds a product-advice chat assistant. Added in the same words to the report prompt and the existing-capability judge.
+- The rule comes from one eval case, which no longer tests it on unseen input. **Not tried against real model runs.** The model sees at most the crawled pages, so how large a catalogue is has to be judged from those.
+
