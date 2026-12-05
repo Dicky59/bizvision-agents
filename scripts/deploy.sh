@@ -52,6 +52,8 @@ C="docker compose -f docker-compose.prod.yml"
 $C build </dev/null
 $C run --rm -T --no-deps caddy caddy validate --config /etc/caddy/Caddyfile </dev/null
 $C run --rm -T api alembic upgrade head </dev/null
+# No -t/--timeout here: it would override stop_grace_period and kill running assessments.
+# With jobs running, replacing the api container can take up to two minutes of downtime.
 $C up -d --remove-orphans
 echo -n "waiting for api to become healthy"
 for _ in $(seq 1 30); do

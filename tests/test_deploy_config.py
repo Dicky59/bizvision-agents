@@ -4,9 +4,11 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from httpx import ASGITransport, AsyncClient
 from starlette.requests import Request
 
+from agents.assessment.jobs import DRAIN_S
 from api.main import create_app
 from api.ratelimit import client_ip
 from core.config import get_settings
@@ -130,3 +132,14 @@ async def test_docs_can_be_enabled_for_development(monkeypatch: pytest.MonkeyPat
             assert (await c.get("/openapi.json")).status_code == 200
     finally:
         get_settings.cache_clear()
+
+
+def test_a_stop_leaves_time_for_requests_and_running_assessments() -> None:
+    compose = yaml.safe_load((ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8"))
+    grace = int(compose["services"]["api"]["stop_grace_period"].removesuffix("s"))
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    requests = int(re.findall(r'"--timeout-graceful-shutdown", "(\d+)"', dockerfile)[0])
+    assert grace > requests + DRAIN_S
+    deploy = (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
+    commands = [line for line in deploy.splitlines() if line.strip().startswith("$C ")]
+    assert not [c for c in commands if re.search(r"\s(-t|--timeout)[\s=]\d", c)]

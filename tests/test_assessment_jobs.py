@@ -294,3 +294,38 @@ async def test_no_token_or_form_text_in_job_logs(
     everything = caplog.text + "".join(str(record.__dict__) for record in caplog.records)
     assert str(aid) in everything  # something was logged
     assert not [text for text in secret_texts if text in everything]
+
+
+async def test_stopping_waits_for_running_jobs_and_claims_no_more(
+    sessionmaker: SM, enabled: uuid.UUID
+) -> None:
+    ids = [await add(sessionmaker, enabled) for _ in range(3)]
+    crawl = Crawl()
+    crawl.gate.clear()
+    r = runner(sessionmaker, crawl, poll_s=0.05)
+    r.start()
+    async with asyncio.timeout(10):
+        while crawl.running < 2:  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+    stopping = asyncio.create_task(r.stop())
+    await asyncio.sleep(0.2)
+    assert not stopping.done()
+    crawl.gate.set()
+    async with asyncio.timeout(10):
+        await stopping
+    statuses = [(await row(sessionmaker, enabled, i)).status for i in ids]
+    assert statuses == ["insufficient", "insufficient", "pending"] and crawl.calls == 2
+
+
+async def test_a_job_that_outlasts_the_wait_is_cancelled_and_keeps_its_attempt(
+    sessionmaker: SM, enabled: uuid.UUID
+) -> None:
+    aid = await add(sessionmaker, enabled)
+    crawl = Crawl()
+    crawl.gate.clear()
+    r = runner(sessionmaker, crawl, drain_s=0.2)
+    await r.tick()
+    async with asyncio.timeout(10):
+        await r.stop()
+    left = await row(sessionmaker, enabled, aid)
+    assert (left.status, left.attempts, crawl.running) == ("crawling", 1, 0)

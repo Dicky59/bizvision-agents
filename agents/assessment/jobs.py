@@ -29,6 +29,8 @@ log = logging.getLogger(__name__)
 MAX_JOBS = 2
 POLL_S = 15.0
 STALE_AFTER = timedelta(seconds=120)
+# how long a stop waits for running jobs; docker-compose.prod.yml must allow for it
+DRAIN_S = 90.0
 
 
 class JobRunner(Protocol):
@@ -59,6 +61,7 @@ class InProcessRunner:
         max_jobs: int = MAX_JOBS,
         poll_s: float = POLL_S,
         stale_after: timedelta = STALE_AFTER,
+        drain_s: float = DRAIN_S,
     ) -> None:
         self._sm = sessionmaker
         self._make_llm = make_llm
@@ -66,6 +69,8 @@ class InProcessRunner:
         self._max_jobs = max_jobs
         self._poll_s = poll_s
         self._stale_after = stale_after
+        self._drain_s = drain_s
+        self._stopping = False
         self._wake = asyncio.Event()
         self._loop: asyncio.Task[None] | None = None
         # assessment id -> (tenant id, task)
@@ -79,12 +84,25 @@ class InProcessRunner:
         self._wake.set()
 
     async def stop(self) -> None:
-        """Cancel what runs. Those rows stay in progress and are recovered after a restart."""
-        tasks = [task for _, task in self._jobs.values()]
-        if self._loop is not None:
-            tasks.append(self._loop)
-            self._loop = None
-        for task in tasks:
+        """Claim nothing more and give the running jobs `drain_s` to finish. One that does not
+        is cancelled: its row stays in progress and is recovered, with an attempt used up."""
+        self._stopping = True
+        self._wake.set()
+        loop, self._loop = self._loop, None
+        # the loop first, so that a claim in flight becomes a job that is waited for
+        deadline = asyncio.get_running_loop().time() + self._drain_s
+        if loop is not None:
+            await self._finish([loop], deadline)
+        await self._finish([task for _, task in self._jobs.values()], deadline)
+
+    async def _finish(self, tasks: list[asyncio.Task[None]], deadline: float) -> None:
+        if not tasks:
+            return
+        left = max(0.0, deadline - asyncio.get_running_loop().time())
+        _, late = await asyncio.wait(tasks, timeout=left)
+        if late:
+            log.warning("job runner: %d task(s) cancelled at shutdown", len(late))
+        for task in late:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -93,13 +111,15 @@ class InProcessRunner:
         await asyncio.gather(*(task for _, task in list(self._jobs.values())))
 
     async def _run(self) -> None:
-        while True:
+        while not self._stopping:
             self._wake.clear()
             try:
                 busy = await self.tick()
             except Exception as e:  # the database may be away: try again
                 log.error("job runner: %s", type(e).__name__)
                 busy = True
+            if self._stopping:  # set while the tick ran, and its wake-up cleared
+                break
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), self._poll_s if busy else None)
 
@@ -147,7 +167,8 @@ class InProcessRunner:
                 await repo.fail_pending(s, tenant.id, now=now)
         else:
             while (
-                len(self._jobs) < self._max_jobs
+                not self._stopping
+                and len(self._jobs) < self._max_jobs
                 and sum(owner == tenant.id for owner, _ in self._jobs.values())
                 < settings.max_concurrent_jobs
             ):

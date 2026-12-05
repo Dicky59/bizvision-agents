@@ -246,6 +246,12 @@ By hand, in addition:
    certificate is unchanged.
 7. **Real devices**: iPhone Safari, Android Chrome, plus desktop Chrome/Firefox.
 
+## Assessment: secret and restarts
+
+- `ASSESSMENT_TOKEN_SECRET` in the server `.env` signs the report links. **Rotating it stops A5 from rebuilding links for existing reports** (the reminder and any re-sent email): the rebuilt token no longer matches the stored hash. Links already sent keep working, because the lookup uses the hash. Rotate only if the secret may have leaked, and then also delete the affected assessments if their links must stop working.
+- A deploy or restart waits for running assessments: up to 15 s for open requests, then 90 s for jobs (`stop_grace_period: 120s`). The site answers 502 meanwhile. Do not pass `-t` to `docker compose up|stop|restart` for the api: it cuts the wait. A job that does not finish uses its one retry.
+- A host reboot may allow less time than that (the Docker daemon has its own shutdown timeout; not verified here). The job is then retried after the restart.
+
 ## Rollback
 
 ```bash

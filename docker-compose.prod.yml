@@ -15,6 +15,8 @@ services:
     image: bizvision-agents:prod
     env_file: .env # server-only file, never in git
     restart: unless-stopped
+    # 15 s for open requests + 90 s for running assessment jobs + a margin (Dockerfile CMD)
+    stop_grace_period: 120s
     expose:
       - "8000" # reachable by caddy on the compose network only, not published to the host
     healthcheck:
