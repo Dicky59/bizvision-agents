@@ -115,6 +115,10 @@ def repeats_email_agent(draft: Opportunities) -> bool:
     return sum(o.package == "email_agent" for o in draft.opportunities) > 1
 
 
+def proposes_assistant(draft: Opportunities) -> bool:
+    return any(o.package == "assistant" for o in draft.opportunities)
+
+
 def _one_email_agent(
     kept: list[tuple[int, Opportunity]], preferred: int, expendable: Collection[int]
 ) -> list[tuple[int, Opportunity]]:
@@ -212,10 +216,12 @@ def build_report(
     has_pain_point: bool,
     minimum: int | None = None,
     expendable: Collection[int] = (),
+    has_chat: bool = False,
 ) -> Report | None:
     """None if too few opportunities hold up (`minimum`, by default `min_opportunities`).
     A second `email_agent` suggestion is dropped, and so are the `expendable` ones (the model's
-    numbers), the last first, while more than the minimum remain."""
+    numbers), the last first, while more than the minimum remain. With `has_chat` (the visitor
+    said so) every `assistant` suggestion goes: extending a chat belongs in the audit."""
     crawled = _crawled(pages)
     names = {p.id: p.name[language] for p in config.packages}
     cap = MAX_HOURS_PER_OPPORTUNITY[company_size]
@@ -223,7 +229,8 @@ def build_report(
     valid = [
         (number, o)
         for number, d in enumerate(draft.opportunities, 1)
-        if (o := _opportunity(d, crawled, names, cap)) is not None
+        if not (has_chat and d.package == "assistant")
+        and (o := _opportunity(d, crawled, names, cap)) is not None
     ]
     start = draft.where_to_start.opportunity_number
     required = minimum or min_opportunities(company_size)

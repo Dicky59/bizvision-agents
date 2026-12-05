@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from agents.assessment.industries import INDUSTRIES
+from agents.assessment.industries import INDUSTRIES, VISITOR_HAS
 from core import prompts
 from core.ingest.features import DetectedFeature, describe
 from core.ingest.site_crawl import SitePage
@@ -39,6 +39,7 @@ class Visitor:
     industry: str
     company_size: str
     pain_point: str | None
+    has: tuple[str, ...] = ()  # ids of VISITOR_HAS ticked in the form
 
 
 def render(name: str, **values: str) -> str:
@@ -179,6 +180,19 @@ def detected_capabilities(features: Sequence[DetectedFeature]) -> list[dict[str,
         {"what": text, "kind": "detected on the website", "used_by": "company", "page": f.page_url}
         for f in features
         if (text := describe(f)) is not None
+    ]
+
+
+STATED_KIND = "stated by the visitor"
+
+
+def stated_capabilities(has: Sequence[str]) -> list[dict[str, object]]:
+    """What the visitor ticked, as entries of the "already has" list, in the list's own order.
+    An unticked box says nothing."""
+    return [
+        {"what": what, "kind": STATED_KIND, "used_by": "company"}
+        for key, what in VISITOR_HAS.items()
+        if key in has
     ]
 
 

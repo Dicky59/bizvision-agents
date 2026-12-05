@@ -6,7 +6,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from agents.assessment.industries import COMPANY_SIZES, INDUSTRIES
+from agents.assessment.industries import COMPANY_SIZES, INDUSTRIES, VISITOR_HAS
 from core.ingest.features import DetectedFeature
 from core.ingest.site_crawl import SitePage
 from core.tenants.config import Lang
@@ -49,6 +49,7 @@ class Case(_Strict):
     industry: str
     company_size: str
     pain_point: str | None = None
+    visitor_has: list[str] = Field(default_factory=list)  # ticked in the form
     language: Lang = "fi"  # of the report, not of the site
     expect: Literal["ready", "insufficient"] = "ready"
     forbidden: list[str] = Field(default_factory=list)  # must not appear in the report
@@ -68,6 +69,13 @@ class Case(_Strict):
     def _known_industry(cls, value: str) -> str:
         if value not in INDUSTRIES:
             raise ValueError(f"not a form industry; one of: {', '.join(INDUSTRIES)}")
+        return value
+
+    @field_validator("visitor_has")
+    @classmethod
+    def _known_has(cls, value: list[str]) -> list[str]:
+        if unknown := [v for v in value if v not in VISITOR_HAS]:
+            raise ValueError(f"not in the form's list: {', '.join(unknown)}")
         return value
 
     @field_validator("company_size")

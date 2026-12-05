@@ -124,7 +124,7 @@ async def run_assessment(
     if row is None:
         raise ValueError("assessment not found")
     language = cast(Lang, row.language)
-    visitor = Visitor(row.industry, row.company_size, row.pain_point)
+    visitor = Visitor(row.industry, row.company_size, row.pain_point, tuple(row.visitor_has or ()))
     ctx = CallContext(
         llm=llm,
         tenant_id=tenant_id,

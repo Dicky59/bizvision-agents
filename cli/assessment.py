@@ -24,7 +24,12 @@ import yaml
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from agents.assessment.industries import COMPANY_SIZES, INDUSTRIES, MAX_PAIN_POINT_CHARS
+from agents.assessment.industries import (
+    COMPANY_SIZES,
+    INDUSTRIES,
+    MAX_PAIN_POINT_CHARS,
+    VISITOR_HAS,
+)
 from agents.assessment.pipeline import PipelineResult, run_assessment
 from agents.assessment.schemas import Report
 from cli import deps
@@ -253,6 +258,10 @@ def run_cmd(
     size: Annotated[str, typer.Option(help=f"Employees: {', '.join(COMPANY_SIZES)}")],
     pain: Annotated[str | None, typer.Option(help="What takes the most time?")] = None,
     language: Annotated[str, typer.Option(help="Report language: fi or en")] = "fi",
+    has: Annotated[
+        list[str] | None,
+        typer.Option(help=f"The site already has, repeatable: {', '.join(VISITOR_HAS)}"),
+    ] = None,
     model: Annotated[str | None, typer.Option(help="Override the configured model")] = None,
     no_cache: Annotated[bool, typer.Option("--no-cache", help="Crawl again")] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Print the stored result")] = False,
@@ -267,6 +276,8 @@ def run_cmd(
         raise _fail(f"Unknown industry '{industry}'. One of: {', '.join(INDUSTRIES)}")
     if size not in COMPANY_SIZES:
         raise _fail(f"Unknown size '{size}'. One of: {', '.join(COMPANY_SIZES)}")
+    if unknown := [h for h in has or [] if h not in VISITOR_HAS]:
+        raise _fail(f"Unknown --has '{unknown[0]}'. One of: {', '.join(VISITOR_HAS)}")
     if language not in get_args(Lang):
         raise _fail("--language must be fi or en")
     if pain is not None and len(pain) > MAX_PAIN_POINT_CHARS:
@@ -293,6 +304,7 @@ def run_cmd(
                 industry=industry,
                 company_size=size,
                 pain_point=pain,
+                visitor_has=list(dict.fromkeys(has or [])),
                 # nobody gets a link to a CLI run: a hash of nothing anyone holds
                 token_hash=hashlib.sha256(secrets.token_bytes(32)).hexdigest(),
                 expires_at=now + _LOCKED_RETENTION,

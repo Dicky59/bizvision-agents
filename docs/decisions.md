@@ -508,3 +508,18 @@ Owner's decisions. This is the last tuning round for A3; if the new holdout miss
 - **Owner's decision, after A3 closed:** for a seller of goods, a large product catalogue with descriptions grounds a product-advice chat assistant. Added in the same words to the report prompt and the existing-capability judge.
 - The rule comes from one eval case, which no longer tests it on unseen input. **Not tried against real model runs.** The model sees at most the crawled pages, so how large a catalogue is has to be judged from those.
 
+## ADR-014 — Phase 2 A4: what the visitor says the site has, and API rules (2026-12-05)
+
+### Context
+The detector and the profile step miss things a company has. Asking is cheaper than detecting. A4 also needs a few rules settled before the API is written.
+
+### Decisions
+- **`assessments.visitor_has`** (migration 0008): chat, booking, client portal, newsletter. No "other", no free text. An unticked box proves nothing.
+- **Ticked items lead `already_has`** as the visitor's own statement. The prompt fragment `visitor_has.md` is added only when something is ticked, so an untouched form sends what passed the A3 gate.
+- **A ticked chat drops every `assistant` suggestion in code.** Extending an existing chat belongs in the audit. If that leaves too few after the retry, the report goes out with 2, as for a second email agent.
+- **Daily cap:** failed jobs count (they cost money).
+- **Tokens:** HMAC-derived (spec §4). A token works only while its assessment exists and has not expired. Links carry it in the URL fragment, requests in a header, never in a path or query.
+
+### Consequences
+- A concern that only a dropped chat suggestion covered may go unnamed in `pain_point_note`; the prompt is meant to prevent the suggestion.
+- The behaviour with ticked items has not been through the A3 evals.

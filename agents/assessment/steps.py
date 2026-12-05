@@ -76,8 +76,14 @@ async def write_report(
     if signals is not None:
         # only then: without a signal the model wrote the instruction's condition into a report
         system += "\n" + inputs.render("possible_signals")
+    stated = inputs.stated_capabilities(visitor.has)
+    if stated:
+        # only then: with nothing ticked the prompt is the one the A3 gate passed
+        system += "\n" + inputs.render("visitor_has")
+    has_chat = "chat" in visitor.has
     already_has = inputs.numbered_capabilities(
-        [
+        stated
+        + [
             c.model_dump(include={"what", "kind", "used_by", "functions", "quote"})
             for c in profile.existing_digital
         ]
@@ -110,6 +116,13 @@ async def write_report(
             has_pain_point=bool((visitor.pain_point or "").strip()),
             minimum=minimum,
             expendable=expendable,
+            has_chat=has_chat,
+        )
+
+    def code_drops(draft: Opportunities) -> bool:
+        """Whether `build_report` leaves suggestions out of this draft by rule."""
+        return validate.repeats_email_agent(draft) or (
+            has_chat and validate.proposes_assistant(draft)
         )
 
     readable = False
@@ -137,16 +150,16 @@ async def write_report(
             continue
         if (report := build(draft, set())) is not None:
             return report
-        if validate.repeats_email_agent(draft):
+        if code_drops(draft):
             held.append((draft, set()))
         log.warning("assessment %s attempt %d: too few valid", ctx.assessment_id, attempt)
     # the retry did no better
     for draft, expendable in reversed(held):
         if (report := build(draft, expendable)) is not None:
             return report
-    # dropping a second email agent must not tell the visitor that the site said too little
+    # dropping a suggestion by rule must not tell the visitor that the site said too little
     for draft, expendable in reversed(held):
-        if validate.repeats_email_agent(draft):
+        if code_drops(draft):
             report = build(draft, expendable, validate.MIN_OPPORTUNITIES_SMALLEST)
             if report is not None:
                 return report

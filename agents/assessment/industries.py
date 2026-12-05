@@ -43,3 +43,12 @@ MAX_HOURS_PER_OPPORTUNITY: dict[str, float] = {
 }
 
 MAX_PAIN_POINT_CHARS = 500
+
+# "Does the site already have": the optional multi-select. Id -> what the model is told.
+# No "other" and no free text: the pain point field covers free description.
+VISITOR_HAS: dict[str, str] = {
+    "chat": "A chat on the website",
+    "booking": "Online booking",
+    "client_portal": "A client portal",
+    "newsletter": "A newsletter",
+}

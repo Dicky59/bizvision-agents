@@ -32,6 +32,7 @@ async def create_assessment(
     pain_point: str | None,
     token_hash: str,
     expires_at: datetime,
+    visitor_has: Sequence[str] = (),
 ) -> Assessment:
     """The caller picks the id, because the tokens are derived from it."""
     assessment = Assessment(
@@ -43,6 +44,7 @@ async def create_assessment(
         industry=industry,
         company_size=company_size,
         pain_point=pain_point,
+        visitor_has=list(visitor_has) or None,
         token_hash=token_hash,
         expires_at=expires_at,
     )

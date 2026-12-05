@@ -16,7 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from core.db.base import Base, IdTimestampMixin
@@ -195,6 +195,8 @@ class Assessment(IdTimestampMixin, Base):
     industry: Mapped[str] = mapped_column(String(64), nullable=False)
     company_size: Mapped[str] = mapped_column(String(16), nullable=False)
     pain_point: Mapped[str | None] = mapped_column(Text)
+    # ids from the form's fixed list; NULL when nothing was ticked
+    visitor_has: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     crawl_cache_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("assessment_crawls.id", ondelete="SET NULL"),

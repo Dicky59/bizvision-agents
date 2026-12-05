@@ -391,3 +391,35 @@ def test_a_second_email_agent_is_dropped(start: int, stays: int) -> None:
 def test_a_word_that_only_starts_like_euro_is_not_an_amount() -> None:
     draft = opportunities_json([opportunity(1, how_ai_helps="Euroopan unionin säännöt.")])
     assert not validate.states_euros(Opportunities.model_validate_json(draft))
+
+
+def test_what_the_visitor_ticked_becomes_entries_in_the_lists_own_order() -> None:
+    stated = inputs.stated_capabilities(("newsletter", "chat"))
+    assert [c["what"] for c in stated] == ["A chat on the website", "A newsletter"]
+    assert {c["kind"] for c in stated} == {inputs.STATED_KIND}
+    assert inputs.stated_capabilities(()) == []
+
+
+@pytest.mark.parametrize(("count", "enough"), [(4, True), (3, False)])
+def test_a_ticked_chat_drops_every_assistant_suggestion(count: int, enough: bool) -> None:
+    items = [
+        opportunity(n, package="assistant" if n == 1 else "custom") for n in range(1, count + 1)
+    ]
+    draft = Opportunities.model_validate_json(opportunities_json(items, start=1))
+    assert validate.proposes_assistant(draft)
+    result = validate.build_report(
+        Profile.model_validate_json(profile_json()),
+        draft,
+        pages(),
+        assessment_config(),
+        "fi",
+        "250+",
+        has_pain_point=False,
+        has_chat=True,
+    )
+    assert (result is not None) is enough
+    if result is not None:
+        assert [o.package for o in result.opportunities] == ["custom"] * 3
+        # the model's start choice was the dropped one
+        assert result.where_to_start.process_name == "Mahdollisuus 2"
+        assert result.where_to_start.reason == messages.START_WITH_FIRST["fi"]

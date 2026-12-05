@@ -37,7 +37,11 @@ def token_hash() -> str:
 
 
 async def make(
-    s: AsyncSession, tenant_id: uuid.UUID, *, expires_at: datetime | None = None
+    s: AsyncSession,
+    tenant_id: uuid.UUID,
+    *,
+    expires_at: datetime | None = None,
+    visitor_has: list[str] | None = None,
 ) -> Assessment:
     return await repo.create_assessment(
         s,
@@ -51,6 +55,7 @@ async def make(
         pain_point=None,
         token_hash=token_hash(),
         expires_at=expires_at or NOW + timedelta(days=7),
+        visitor_has=visitor_has or [],
     )
 
 
@@ -373,3 +378,17 @@ async def test_refresh_cost_sums_only_the_tenants_own_usage(
     async with sessionmaker() as s:
         row = await repo.get_assessment(s, tenant_id, a.id)
         assert row is not None and float(row.cost_eur) == pytest.approx(0.03)
+
+
+async def test_visitor_has_is_stored_per_tenant_and_empty_is_null(
+    sessionmaker: SM, tenant_id: uuid.UUID, other_tenant_id: uuid.UUID
+) -> None:
+    async with sessionmaker() as s, s.begin():
+        none = (await make(s, tenant_id)).id
+        some = (await make(s, tenant_id, visitor_has=["chat", "booking"])).id
+    async with sessionmaker() as s:
+        row = await repo.get_assessment(s, tenant_id, some)
+        assert row is not None and row.visitor_has == ["chat", "booking"]
+        empty = await repo.get_assessment(s, tenant_id, none)
+        assert empty is not None and empty.visitor_has is None
+        assert await repo.get_assessment(s, other_tenant_id, some) is None

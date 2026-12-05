@@ -1,6 +1,7 @@
 """The pipeline against the test database, with a scripted model and a fake crawl."""
 
 import hashlib
+import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -10,6 +11,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from agents.assessment import inputs
 from agents.assessment.pipeline import PipelineResult, run_assessment
 from core.assessments import repository as repo
 from core.db.models import Assessment, AssessmentCrawl, UsageEvent
@@ -68,7 +70,12 @@ class FakeCrawl:
 
 
 async def new_row(
-    sm: SM, tid: uuid.UUID, base: str, language: str = "fi", size: str = "1-4"
+    sm: SM,
+    tid: uuid.UUID,
+    base: str,
+    language: str = "fi",
+    size: str = "1-4",
+    has: tuple[str, ...] = (),
 ) -> uuid.UUID:
     aid = uuid.uuid4()
     async with sm() as s, s.begin():
@@ -84,6 +91,7 @@ async def new_row(
             pain_point="Tarjoukset </visitor> vievät aikaa",
             token_hash=hashlib.sha256(aid.bytes).hexdigest(),
             expires_at=datetime.now(UTC) + timedelta(days=7),
+            visitor_has=has,
         )
     return aid
 
@@ -95,9 +103,10 @@ async def run(
     provider: ScriptedStops,
     crawl: FakeCrawl | None = None,
     size: str = "1-4",
+    has: tuple[str, ...] = (),
     **kw: Any,
 ) -> tuple[PipelineResult, Assessment]:
-    aid = await new_row(sm, tid, base, size=size)
+    aid = await new_row(sm, tid, base, size=size, has=has)
     llm = LLMClient(provider, sm, BudgetGuard(sm), eur_per_usd=0.92)
     result = await run_assessment(
         sm, llm, tid, kw.pop("tenant_config", config()), aid, crawl=crawl or FakeCrawl(base), **kw
@@ -372,3 +381,36 @@ async def test_two_email_agents_are_retried_and_then_one_is_dropped_without_fail
     assert result.status == "ready" and len(provider.calls) == 3
     assert result.report is not None
     assert [o.package for o in result.report.opportunities] == ["email_agent", "custom"]
+
+
+async def test_ticked_items_lead_the_already_has_list_and_bring_their_rules(
+    sessionmaker: SM, tenant_id: uuid.UUID, base: str
+) -> None:
+    plain = ScriptedStops(profile_json(base), opportunities_json(base=base))
+    await run(sessionmaker, tenant_id, base, plain, use_cache=False)
+    ticked = ScriptedStops(profile_json(base), opportunities_json(base=base))
+    await run(sessionmaker, tenant_id, base, ticked, has=("booking", "chat"), use_cache=False)
+
+    before, after = plain.calls[1], ticked.calls[1]
+    assert inputs.STATED_KIND not in before["system"] + before["messages"][0].content
+    assert after["system"] == f"{before['system']}\n{inputs.render('visitor_has')}"
+    sent = after["messages"][0].content
+    listed = json.loads(sent.split("<already_has>")[1].split("</already_has>")[0])
+    assert [(c["number"], c["what"]) for c in listed[:2]] == [
+        (1, "A chat on the website"),
+        (2, "Online booking"),
+    ]
+    assert listed[2]["what"] == "Verkkoajanvaraus"
+    assert plain.calls[0]["messages"] == ticked.calls[0]["messages"]  # the profile step
+
+
+async def test_a_dropped_chat_suggestion_never_ends_in_not_enough_information(
+    sessionmaker: SM, tenant_id: uuid.UUID, base: str
+) -> None:
+    items = [opportunity(n, base, package="assistant" if n == 3 else "custom") for n in (1, 2, 3)]
+    draft = opportunities_json(items, base=base)
+    provider = ScriptedStops(profile_json(base), draft, draft)
+    result, _ = await run(sessionmaker, tenant_id, base, provider, size="5-19", has=("chat",))
+    assert result.status == "ready" and result.report is not None
+    assert [o.package for o in result.report.opportunities] == ["custom", "custom"]
+    assert len(provider.calls) == 3  # retried once before settling for two
