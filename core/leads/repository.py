@@ -64,6 +64,18 @@ async def get_lead(session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid.UU
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
+async def get_by_assessment(
+    session: AsyncSession, tenant_id: uuid.UUID, assessment_id: uuid.UUID
+) -> Lead | None:
+    stmt = (
+        select(Lead)
+        .where(Lead.tenant_id == tenant_id, Lead.assessment_id == assessment_id)
+        .order_by(Lead.created_at)
+        .limit(1)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
 async def list_leads(
     session: AsyncSession, tenant_id: uuid.UUID, *, limit: int = 100, offset: int = 0
 ) -> list[Lead]:
@@ -82,8 +94,7 @@ async def list_unnotified(
 ) -> list[Lead]:
     stmt = (
         select(Lead)
-        # assessment leads get their own notification (A5): this one is worded for chat
-        .where(Lead.tenant_id == tenant_id, Lead.source == "chat", Lead.notified_at.is_(None))
+        .where(Lead.tenant_id == tenant_id, Lead.notified_at.is_(None))
         .order_by(Lead.created_at)
         .limit(limit)
     )

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import and_, delete, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.assessments import crawl_cache
@@ -24,6 +24,8 @@ LOCKED_RETENTION = timedelta(days=7)  # until unlocked (spec §6)
 # report emails to one address (spec §2.5)
 RECIPIENT_PER_DAY = 1
 RECIPIENT_PER_30_DAYS = 3
+REPORT_EMAIL_RETRY_FOR = timedelta(hours=24)  # after the unlock
+ABANDONED_CLAIM = timedelta(minutes=15)  # a sender that never reported back
 
 
 async def create_assessment(
@@ -287,11 +289,28 @@ async def mark_email_opened(
     return (await session.execute(stmt)).rowcount > 0  # type: ignore[attr-defined]
 
 
+async def lock_recipient(session: AsyncSession, tenant_id: uuid.UUID, email: str) -> None:
+    """Held to the end of the transaction: check the limit and claim as one step, per address."""
+    key = func.hashtextextended(f"assessment-mail:{tenant_id}:{email.strip().lower()}", 0)
+    await session.execute(select(func.pg_advisory_xact_lock(key)))
+
+
 async def recipient_may_be_mailed(
-    session: AsyncSession, tenant_id: uuid.UUID, email: str, *, now: datetime
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    email: str,
+    *,
+    now: datetime,
+    besides: uuid.UUID | None = None,
 ) -> bool:
-    """Whether another report email to this address is within the limits."""
-    sent = Assessment.report_emailed_at
+    """Whether another report email to this address is within the limits. Sends under way
+    count too; `besides` is the assessment being sent."""
+    sent = func.coalesce(
+        Assessment.report_emailed_at,
+        case(
+            (Assessment.report_email_claimed_at > now - ABANDONED_CLAIM, now),
+        ),
+    )
     stmt = (
         select(
             func.count().filter(sent > now - timedelta(days=1)),
@@ -300,6 +319,7 @@ async def recipient_may_be_mailed(
         .select_from(Assessment)
         .where(
             Assessment.tenant_id == tenant_id,
+            Assessment.id != (besides or uuid.UUID(int=0)),
             sent > now - timedelta(days=30),
             exists().where(
                 Lead.tenant_id == tenant_id,
@@ -310,6 +330,78 @@ async def recipient_may_be_mailed(
     )
     day, month = (await session.execute(stmt)).one()
     return day < RECIPIENT_PER_DAY and month < RECIPIENT_PER_30_DAYS
+
+
+def _report_email_due(tenant_id: uuid.UUID, now: datetime) -> tuple[ColumnElement[bool], ...]:
+    claimed = Assessment.report_email_claimed_at
+    return (
+        Assessment.tenant_id == tenant_id,
+        Assessment.unlocked_at > now - REPORT_EMAIL_RETRY_FOR,
+        Assessment.expires_at > now,
+        Assessment.report_emailed_at.is_(None),
+        Assessment.report_email_skipped_at.is_(None),
+        or_(claimed.is_(None), claimed <= now - ABANDONED_CLAIM),
+    )
+
+
+async def due_report_email(
+    session: AsyncSession, tenant_id: uuid.UUID, assessment_id: uuid.UUID, *, now: datetime
+) -> Assessment | None:
+    """The assessment, if its report email is still to be sent and nobody is sending it."""
+    stmt = select(Assessment).where(
+        *_report_email_due(tenant_id, now), Assessment.id == assessment_id
+    )
+    return (await session.execute(stmt.with_for_update())).scalar_one_or_none()
+
+
+async def list_due_report_emails(
+    session: AsyncSession, tenant_id: uuid.UUID, *, now: datetime, limit: int = 100
+) -> list[uuid.UUID]:
+    stmt = (
+        select(Assessment.id)
+        .where(*_report_email_due(tenant_id, now))
+        .order_by(Assessment.unlocked_at)
+        .limit(limit)
+    )
+    return list((await session.execute(stmt)).scalars())
+
+
+async def _set(
+    session: AsyncSession, tenant_id: uuid.UUID, assessment_id: uuid.UUID, **values: Any
+) -> bool:
+    stmt = (
+        update(Assessment)
+        .where(Assessment.tenant_id == tenant_id, Assessment.id == assessment_id)
+        .values(**values)
+    )
+    return (await session.execute(stmt)).rowcount > 0  # type: ignore[attr-defined]
+
+
+async def claim_report_email(
+    session: AsyncSession, tenant_id: uuid.UUID, assessment_id: uuid.UUID, *, now: datetime
+) -> bool:
+    return await _set(session, tenant_id, assessment_id, report_email_claimed_at=now)
+
+
+async def skip_report_email(
+    session: AsyncSession, tenant_id: uuid.UUID, assessment_id: uuid.UUID, *, now: datetime
+) -> bool:
+    return await _set(session, tenant_id, assessment_id, report_email_skipped_at=now)
+
+
+async def finish_report_email(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    assessment_id: uuid.UUID,
+    *,
+    sent: bool,
+    now: datetime,
+) -> bool:
+    """Sent: marked so. Not sent: the claim is given back."""
+    values: dict[str, Any] = {"report_email_claimed_at": None}
+    if sent:
+        values["report_emailed_at"] = now
+    return await _set(session, tenant_id, assessment_id, **values)
 
 
 async def save_result(

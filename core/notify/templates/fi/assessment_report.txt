@@ -1,0 +1,8 @@
+Hei!
+
+Pyytämäsi tekoälykartoitus on valmis: {{ link }}
+
+Linkki on henkilökohtainen ja toimii {{ date }} asti. Jos et pyytänyt kartoitusta, voit jättää tämän viestin huomiotta.
+
+{{ signature.name }}
+{{ signature.company }}

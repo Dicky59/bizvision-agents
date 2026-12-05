@@ -35,6 +35,7 @@ from agents.assessment.schemas import Report
 from cli import deps
 from cli.tenants import _fail, run_with_sessionmaker
 from core.assessments import repository as repo
+from core.assessments.emails import send_pending_report_emails
 from core.ingest.crawler import preview
 from core.ingest.errors import UnsafeUrl
 from core.ingest.safety import parse_visitor_url
@@ -344,3 +345,19 @@ def run_cmd(
         _print_result(result)
     if result.status == "failed":
         raise typer.Exit(code=1)
+
+
+@app.command("send-emails")
+def send_emails(slug: str = typer.Argument(..., help="Tenant slug")) -> None:
+    """Send the report emails that are still waiting (run hourly, with notify-pending)."""
+    sender = deps.DEPS.make_sender()
+
+    async def run(sm: async_sessionmaker[AsyncSession]) -> None:
+        async with sm() as s:
+            tenant_id, cfg = await deps.load_tenant(s, slug)
+        res = await send_pending_report_emails(sm, sender, tenant_id, cfg)
+        typer.echo(f"Report emails: sent {res.sent}, failed {res.failed}, skipped {res.skipped}.")
+        if res.failed:
+            raise typer.Exit(code=1)
+
+    run_with_sessionmaker(run)

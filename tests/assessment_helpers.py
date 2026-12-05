@@ -103,6 +103,9 @@ def assessment_block(**patch: Any) -> dict[str, Any]:
     names = ("assistant", "email_agent", "reporting", "custom")
     return {
         "audit_url": {"fi": "https://a.test/fi", "en": "https://a.test/en"},
+        "report_url": {"fi": "https://a.test/r", "en": "https://a.test/en/r"},
+        "unsubscribe_url": {"fi": "https://a.test/u", "en": "https://a.test/en/u"},
+        "email_signature": {"name": "Maija Esimerkki", "company": "Testi Oy"},
         "packages": [
             {
                 "id": i,

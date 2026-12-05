@@ -1,0 +1,8 @@
+Hello,
+
+The AI assessment you asked for is ready: {{ link }}
+
+The link is personal and works until {{ date }}. If you didn't ask for an assessment, you can ignore this message.
+
+{{ signature.name }}
+{{ signature.company }}

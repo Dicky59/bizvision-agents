@@ -93,6 +93,14 @@ class PerIpLimits(_Strict):
     per_day: int = Field(default=10, ge=1)
 
 
+class EmailSignature(_Strict):
+    """Who signs the mail to visitors."""
+
+    name: str = Field(min_length=1, max_length=200)
+    company: str = Field(min_length=1, max_length=200)
+    city: str = ""
+
+
 class AssessmentConfig(_Strict):
     """The assessment tool (phase 2). The daily cap, the per-IP limits and the number of
     concurrent jobs are enforced by the API and job runner (milestone A4)."""
@@ -109,8 +117,24 @@ class AssessmentConfig(_Strict):
     reminder_delay_days: int = Field(default=3, ge=1, le=30)
     audit_url: dict[Lang, str]
     packages: list[PackageConfig]
+    # the site pages the emailed links open; the token is added as the URL fragment.
+    # These three are required while enabled.
+    report_url: dict[Lang, str] = {}
+    unsubscribe_url: dict[Lang, str] = {}
+    email_signature: EmailSignature | None = None
 
     _languages = field_validator("audit_url")(_both_languages)
+
+    @model_validator(mode="after")
+    def _can_send_mail(self) -> Self:
+        if self.enabled:
+            _both_languages(self.report_url)
+            _both_languages(self.unsubscribe_url)
+            if self.email_signature is None:
+                raise ValueError("email_signature is required while enabled")
+        if any("#" in url for url in [*self.report_url.values(), *self.unsubscribe_url.values()]):
+            raise ValueError("the link pages must have no fragment of their own")
+        return self
 
     @field_validator("packages")
     @classmethod

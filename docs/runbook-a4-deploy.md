@@ -25,6 +25,10 @@ C='docker compose -f docker-compose.prod.yml'
 
 ## 0. Before you start (laptop)
 
+**Deploy commit `2e3a4b4`** (A4 and the names check, migrations up to 0009), not a later one: A5 is
+separate work. Push it first, `git checkout 2e3a4b4` for step 1, and run
+`scripts/deploy.sh 2e3a4b4` in step 3. `git checkout master` afterwards.
+
 The commit to deploy must be pushed. Note what runs now:
 
 ```bash

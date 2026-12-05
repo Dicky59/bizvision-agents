@@ -10,3 +10,5 @@ Group=deploy
 SupplementaryGroups=docker
 WorkingDirectory=/srv/bizvision-agents
 ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml run --rm -T api bv leads notify-pending bizvision
+# a second command of the same run, so that Neon wakes once (ADR-001)
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml run --rm -T api bv assessment send-emails bizvision

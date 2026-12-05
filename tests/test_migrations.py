@@ -189,3 +189,22 @@ async def test_0009_adds_run_by_caller_and_downgrades(
             assert (await conn.execute(query)).first() is None
     finally:
         run_alembic(test_database_url, "upgrade", "head")
+
+
+async def test_0010_adds_the_email_state_and_downgrades(
+    test_engine: AsyncEngine, test_database_url: str
+) -> None:
+    query = text(
+        "SELECT count(*) FROM information_schema.columns WHERE table_name = 'assessments' "
+        "AND column_name IN ('report_email_claimed_at', 'report_email_skipped_at', "
+        "'reminder_claimed_at', 'unsubscribe_token_hash')"
+    )
+    run_alembic(test_database_url, "upgrade", "head")
+    try:
+        async with test_engine.connect() as conn:
+            assert (await conn.execute(query)).scalar_one() == 4
+        run_alembic(test_database_url, "downgrade", "0009")
+        async with test_engine.connect() as conn:
+            assert (await conn.execute(query)).scalar_one() == 0
+    finally:
+        run_alembic(test_database_url, "upgrade", "head")

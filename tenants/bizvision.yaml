@@ -62,6 +62,13 @@ assessment:
   per_ip: { per_hour: 3, per_day: 10 }
   report_retention_days: 90
   reminder_delay_days: 3
+  report_url:
+    fi: https://www.bizvision.fi/kartoitus/r
+    en: https://www.bizvision.fi/en/assessment/r
+  unsubscribe_url:
+    fi: https://www.bizvision.fi/kartoitus/lopeta
+    en: https://www.bizvision.fi/en/assessment/unsubscribe
+  email_signature: { name: Pekka Laine, company: BizVision Oy, city: Helsinki }
   audit_url:
     fi: https://www.bizvision.fi/ai-audit
     en: https://www.bizvision.fi/en/ai-audit

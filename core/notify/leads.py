@@ -59,15 +59,15 @@ def _clip(text: str) -> str:
     return text if len(text) <= TRANSCRIPT_MAX_CHARS else text[: TRANSCRIPT_MAX_CHARS - 1] + "…"
 
 
-def _reply_to(lead: NewLead) -> str:
+def reply_to_address(email: str, fallback: str) -> str:
     """The visitor's address in ASCII form (IDN domain as punycode). If it has none (non-ASCII
     local part, or it no longer validates), fall back to the handoff address: a provider that
     rejects the header would otherwise block the notification on every retry."""
     try:
-        valid = validate_email(lead.email, check_deliverability=False)
+        valid = validate_email(email, check_deliverability=False)
     except EmailNotValidError:
-        return lead.handoff_email
-    return valid.ascii_email or lead.handoff_email
+        return fallback
+    return valid.ascii_email or fallback
 
 
 def render_new_lead(lead: NewLead) -> EmailMessage:
@@ -86,7 +86,7 @@ def render_new_lead(lead: NewLead) -> EmailMessage:
         subject=_env.get_template(f"{base}.subject.txt").render(ctx).strip(),
         text=_env.get_template(f"{base}.txt").render(ctx),
         html=_env.get_template(f"{base}.html").render(ctx),
-        reply_to=_reply_to(lead),
+        reply_to=reply_to_address(lead.email, lead.handoff_email),
     )
 
 

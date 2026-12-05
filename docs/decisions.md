@@ -553,3 +553,22 @@ The detector and the profile step miss things a company has. Asking is cheaper t
 - **Decision:** names are collected from all crawled pages (given-name list, `first.last@` addresses, words next to a job title). A draft containing one is retried; then the sentence is dropped, with the same drop-or-fallback order as euro amounts. A heading loses the name's words; the company summary is cleaned without a retry. The company's own name may contain a person's name and stays.
 - **No NER library or model call:** deterministic, free, no new dependency.
 - **Consequences:** a name none of the three sources finds gets through. A false match costs a sentence, and a retry costs about one report step. Checked against the local snapshots without model runs.
+
+---
+
+## ADR-015 — Phase 2 A5: emails (2026-12-05)
+
+### Decisions (owner)
+- **Fixed texts** for the report email and the reminder, signed from `assessment.email_signature`. Plain text. Reply-To of visitor mail is the handoff address.
+- **No `List-Unsubscribe` header:** one-click needs the token in a URL that gets logged, and there is only one consented reminder. Unsubscribe is a site page with a confirm button.
+- **Reminder** no later than 14 days after the report email (A5.2).
+
+### A5.1 implementation
+- **Claim, send, mark.** A per-recipient advisory lock covers the limit check and the claim; sends under way count toward the limit. `report_emailed_at` is set only when Resend accepted; a failure gives the claim back and the hourly job retries for 24 h after the unlock. A claim older than 15 min is abandoned. Over the limit: marked skipped, never sent later. Resend `Idempotency-Key` per assessment.
+- **Lead notification** dispatches by `leads.source`; for assessments it carries the form inputs and a link with the view token, whose opening records nothing.
+- **Mail settings are required only while the assessment is enabled**, so disabled and absent blocks still load. A config stored before A5 with the assessment enabled must be stored again.
+- Migration 0010 also adds the columns A5.2 needs.
+
+### Consequences
+- A skipped recipient is not told; the report stays readable in the browser.
+- The report link leads to a site page that does not exist until A6.

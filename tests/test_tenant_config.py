@@ -79,7 +79,14 @@ def assessment_block(**patch: object) -> dict:
         {"id": i, "name": {"fi": i, "en": i}, "summary": {"fi": "s", "en": "s"}}
         for i in ("assistant", "email_agent", "reporting", "custom")
     ]
-    return {"audit_url": {"fi": "https://a/fi", "en": "https://a/en"}, "packages": packages} | patch
+    urls = {"fi": "https://a/fi", "en": "https://a/en"}
+    return {
+        "audit_url": urls,
+        "report_url": urls,
+        "unsubscribe_url": urls,
+        "email_signature": {"name": "N", "company": "C"},
+        "packages": packages,
+    } | patch
 
 
 def test_assessment_is_optional() -> None:

@@ -23,6 +23,8 @@ class EmailMessage:
     text: str
     html: str | None = None
     reply_to: str | None = None
+    # Resend sends a message with the same key and body once within 24 h
+    idempotency_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -64,10 +66,11 @@ class ResendSender:
             payload["html"] = message.html
         if message.reply_to:
             payload["reply_to"] = message.reply_to
+        headers = {"Authorization": f"Bearer {self._api_key}"}
+        if message.idempotency_key:
+            headers["Idempotency-Key"] = message.idempotency_key
         try:
-            resp = await self._client.post(
-                RESEND_URL, json=payload, headers={"Authorization": f"Bearer {self._api_key}"}
-            )
+            resp = await self._client.post(RESEND_URL, json=payload, headers=headers)
         except httpx.HTTPError as e:
             log.error("resend request failed: %s", type(e).__name__)
             return SendResult(ok=False)

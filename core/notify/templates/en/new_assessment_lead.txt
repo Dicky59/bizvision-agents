@@ -1,0 +1,27 @@
+New contact request ({{ lead.tenant_name }} / AI assessment)
+
+Name: {{ lead.name }}
+Email: {{ lead.email }}
+{% if lead.url %}
+Website: {{ lead.url }}
+Industry: {{ lead.industry }}
+Company size: {{ lead.company_size }}
+{% if lead.visitor_has %}
+The site already has: {{ lead.visitor_has | join(", ") }}
+{% endif %}
+{% if lead.pain_point %}
+
+What takes the most time:
+{{ lead.pain_point }}
+{% endif %}
+{% endif %}
+
+Reminder email allowed: {{ "yes" if lead.reminder_consent else "no" }}
+{% if lead.report_link %}
+Report: {{ lead.report_link }}
+{% else %}
+The report is no longer available.
+{% endif %}
+
+Contact requested: {{ consent }} (privacy notice {{ lead.privacy_notice_version }}).
+This message was sent automatically. Reply to the visitor at {{ lead.email }}.

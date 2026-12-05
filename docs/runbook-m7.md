@@ -254,6 +254,8 @@ By hand, in addition:
 - If the worker is down, assessments stay `pending` and are run when it comes back.
 - A host reboot may allow less time than that (the Docker daemon has its own shutdown timeout; not verified here). The job is then retried after the restart.
 
+- **From A5:** report emails that failed are retried by `bv assessment send-emails bizvision`, a second command of `bv-notify-pending.service`. After deploying it, copy the unit again: `sudo cp deploy/systemd/bv-* /etc/systemd/system/ && sudo systemctl daemon-reload`. An enabled `assessment:` block needs `report_url`, `unsubscribe_url` and `email_signature`.
+
 ## Rollback
 
 ```bash

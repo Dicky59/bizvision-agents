@@ -179,6 +179,7 @@ class Assessment(IdTimestampMixin, Base):
         ),
         UniqueConstraint("token_hash", name="uq_assessments_token_hash"),
         UniqueConstraint("email_token_hash", name="uq_assessments_email_token_hash"),
+        UniqueConstraint("unsubscribe_token_hash", name="uq_assessments_unsubscribe_token_hash"),
         Index("ix_assessments_tenant_created", "tenant_id", "created_at"),
         Index("ix_assessments_expires_at", "expires_at"),
     )
@@ -209,6 +210,11 @@ class Assessment(IdTimestampMixin, Base):
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     preview: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    unsubscribe_token_hash: Mapped[str | None] = mapped_column(String(64))
+    # sending state (A5): claimed while a send is under way, skipped when over the limit
+    report_email_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    report_email_skipped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reminder_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     email_token_hash: Mapped[str | None] = mapped_column(String(64))
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     heartbeat_at: Mapped[datetime | None] = _ts()

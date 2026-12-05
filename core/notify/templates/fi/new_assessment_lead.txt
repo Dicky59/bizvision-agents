@@ -1,0 +1,27 @@
+Uusi yhteydenotto ({{ lead.tenant_name }} / tekoälykartoitus)
+
+Nimi: {{ lead.name }}
+Sähköposti: {{ lead.email }}
+{% if lead.url %}
+Verkkosivu: {{ lead.url }}
+Toimiala: {{ lead.industry }}
+Henkilöstö: {{ lead.company_size }}
+{% if lead.visitor_has %}
+Sivustolla on jo: {{ lead.visitor_has | join(", ") }}
+{% endif %}
+{% if lead.pain_point %}
+
+Mikä vie eniten aikaa:
+{{ lead.pain_point }}
+{% endif %}
+{% endif %}
+
+Muistutusviesti sallittu: {{ "kyllä" if lead.reminder_consent else "ei" }}
+{% if lead.report_link %}
+Raportti: {{ lead.report_link }}
+{% else %}
+Raporttia ei ole enää saatavilla.
+{% endif %}
+
+Yhteydenottopyyntö vahvistettu: {{ consent }} (tietosuojaseloste {{ lead.privacy_notice_version }}).
+Tämä viesti on lähetetty automaattisesti. Vastaa kävijälle suoraan osoitteeseen {{ lead.email }}.

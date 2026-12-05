@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Header, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, StringConstraints, field_validator
 from sqlalchemy import func, select
@@ -29,12 +29,14 @@ from api.errors import ApiError, forbidden
 from api.ratelimit import enforce
 from core.assessments import repository as repo
 from core.assessments import tokens
+from core.assessments.emails import send_report_email
 from core.config import get_settings
 from core.db.models import Assessment
 from core.ingest.errors import UnsafeUrl
 from core.ingest.safety import parse_visitor_url
 from core.ingest.site_crawl import site_domain
 from core.leads import repository as lead_repo
+from core.leads.service import notify_lead
 from core.llm.budget import BudgetGuard
 from core.llm.errors import BudgetExceeded
 from core.tenants.config import AssessmentConfig, Lang
@@ -288,6 +290,7 @@ async def unlock(
     assessment_id: uuid.UUID,
     body: UnlockRequest,
     request: Request,
+    background: BackgroundTasks,
     tenant: PublicTenant,
     deps: Deps,
     session: Session,
@@ -328,5 +331,14 @@ async def unlock(
         await repo.link_lead(session, tenant.id, lead.id, assessment_id)
         await session.commit()
         log.info("assessment %s unlocked tenant=%s lead=%s", assessment_id, tenant.id, lead.id)
+        # after the response: the unlock never fails or waits because mail does
+        sm, sender, backoff = deps.sessionmaker(), deps.sender(), deps.notify_backoff
+        to = (sm, sender, tenant.id, tenant.config)
+        background.add_task(send_report_email, *to, assessment_id, backoff=backoff)
+        background.add_task(notify_lead, *to, lead.id, backoff=backoff)
     await session.refresh(row)
-    return JSONResponse(_view(row).model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+    return JSONResponse(
+        _view(row).model_dump(mode="json"),
+        headers={"Cache-Control": "no-store"},
+        background=background,
+    )
