@@ -97,7 +97,9 @@ async def write_report(
         if block is not None
     )
 
-    def build(draft: Opportunities, minimum: int | None = None) -> Report | None:
+    def build(
+        draft: Opportunities, expendable: set[int], minimum: int | None = None
+    ) -> Report | None:
         return validate.build_report(
             profile,
             draft,
@@ -107,11 +109,13 @@ async def write_report(
             visitor.company_size,
             has_pain_point=bool((visitor.pain_point or "").strip()),
             minimum=minimum,
+            expendable=expendable,
         )
 
     readable = False
     last_error: InvalidOutput | None = None
-    held: list[Opportunities] = []  # drafts that may still make a report if the retry fails
+    # drafts that may still make a report if the retry fails, with their expendable suggestions
+    held: list[tuple[Opportunities, set[int]]] = []
     for attempt in range(1, ATTEMPTS + 1):
         try:
             draft = await structured_call(
@@ -129,21 +133,22 @@ async def write_report(
         readable = True
         if validate.states_euros(draft):
             log.warning("assessment %s attempt %d: euro amount", ctx.assessment_id, attempt)
-            held.append(validate.without_euros(draft, language))
+            held.append((validate.without_euros(draft, language), validate.emptied_by_euros(draft)))
             continue
-        if (report := build(draft)) is not None:
+        if (report := build(draft, set())) is not None:
             return report
         if validate.repeats_email_agent(draft):
-            held.append(draft)
+            held.append((draft, set()))
         log.warning("assessment %s attempt %d: too few valid", ctx.assessment_id, attempt)
     # the retry did no better
-    for draft in reversed(held):
-        if (report := build(draft)) is not None:
+    for draft, expendable in reversed(held):
+        if (report := build(draft, expendable)) is not None:
             return report
     # dropping a second email agent must not tell the visitor that the site said too little
-    for draft in reversed(held):
+    for draft, expendable in reversed(held):
         if validate.repeats_email_agent(draft):
-            if (report := build(draft, validate.MIN_OPPORTUNITIES_SMALLEST)) is not None:
+            report = build(draft, expendable, validate.MIN_OPPORTUNITIES_SMALLEST)
+            if report is not None:
                 return report
     if not readable and last_error is not None:
         raise last_error

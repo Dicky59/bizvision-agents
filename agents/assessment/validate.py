@@ -1,7 +1,7 @@
 """What the model returned, held against what was actually crawled."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from agents.assessment import messages
 from agents.assessment.industries import MAX_HOURS_PER_OPPORTUNITY
@@ -63,9 +63,22 @@ def _without_amount(name: str) -> str:
     return " ".join(EUROS.sub("", _AMOUNT.sub("", name)).split()).strip(" ,:;-–()")
 
 
+def emptied_by_euros(draft: Opportunities) -> set[int]:
+    """1-based numbers of the suggestions in which removing amounts leaves a required text empty.
+    `build_report` drops these first, as long as the minimum holds."""
+
+    def emptied(o: DraftOpportunity) -> bool:
+        texts = (o.why_time_consuming, o.how_ai_helps)
+        return (bool(EUROS.search(o.process_name)) and not _without_amount(o.process_name)) or any(
+            EUROS.search(t) and not _without_priced_sentences(t) for t in texts
+        )
+
+    return {number for number, o in enumerate(draft.opportunities, 1) if emptied(o)}
+
+
 def without_euros(draft: Opportunities, language: Lang) -> Opportunities:
-    """The draft without the sentences that state an amount. No opportunity is lost: a required
-    text that had no other sentence gets a fixed one."""
+    """The draft without the sentences that state an amount. A required text that had no other
+    sentence gets a fixed one, so that every suggestion is still usable."""
 
     def clean(o: DraftOpportunity) -> DraftOpportunity:
         if not _priced(o):
@@ -103,13 +116,15 @@ def repeats_email_agent(draft: Opportunities) -> bool:
 
 
 def _one_email_agent(
-    kept: list[tuple[int, Opportunity]], preferred: int
+    kept: list[tuple[int, Opportunity]], preferred: int, expendable: Collection[int]
 ) -> list[tuple[int, Opportunity]]:
-    """One email agent per report: the one the model says to start with, else the first."""
+    """One email agent per report: the one the model says to start with, else the first. An
+    expendable one stays only if there is no other."""
     emails = [number for number, o in kept if o.package == "email_agent"]
     if len(emails) < 2:
         return kept
-    stays = preferred if preferred in emails else emails[0]
+    candidates = [n for n in emails if n not in expendable] or emails
+    stays = preferred if preferred in candidates else candidates[0]
     return [(n, o) for n, o in kept if o.package != "email_agent" or n == stays]
 
 
@@ -196,9 +211,11 @@ def build_report(
     *,
     has_pain_point: bool,
     minimum: int | None = None,
+    expendable: Collection[int] = (),
 ) -> Report | None:
     """None if too few opportunities hold up (`minimum`, by default `min_opportunities`).
-    A second `email_agent` suggestion is dropped."""
+    A second `email_agent` suggestion is dropped, and so are the `expendable` ones (the model's
+    numbers), the last first, while more than the minimum remain."""
     crawled = _crawled(pages)
     names = {p.id: p.name[language] for p in config.packages}
     cap = MAX_HOURS_PER_OPPORTUNITY[company_size]
@@ -209,8 +226,13 @@ def build_report(
         if (o := _opportunity(d, crawled, names, cap)) is not None
     ]
     start = draft.where_to_start.opportunity_number
-    kept = _one_email_agent(valid, start)[:MAX_OPPORTUNITIES]
-    if len(kept) < (minimum or min_opportunities(company_size)):
+    required = minimum or min_opportunities(company_size)
+    kept = _one_email_agent(valid, start, expendable)
+    for number, o in reversed(list(kept)):
+        if number in expendable and len(kept) > required:
+            kept.remove((number, o))
+    kept = kept[:MAX_OPPORTUNITIES]
+    if len(kept) < required:
         return None
     chosen = dict(kept).get(draft.where_to_start.opportunity_number)
     reason = plain_text(draft.where_to_start.reason)

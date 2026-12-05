@@ -492,7 +492,7 @@ Owner's decisions. This is the last tuning round for A3; if the new holdout miss
 - **Owner's notes, no rating changed:** one retail report's chat suggestion was called unfounded by the chat criterion (no FAQ), although a large product catalogue with descriptions should count as grounding (to be changed after closing). One property report's pain point note overstates coverage slightly (decisions of the board stay with the manager). The same report repeats a missing-hyphen compound typo four times, which the proofreading judge did not catch.
 
 ### Backlog after A3: euro amounts and email agents (2026-12-04)
-- **Euro amounts:** still one retry. After it only the sentence that states an amount goes, never the suggestion; a name loses just the amount; a required text left empty gets a fixed one (`messages.py`, owner to approve the wording). This path cannot end in "not enough information".
+- **Euro amounts:** still one retry. After it only the sentence that states an amount goes; a name loses just the amount. If that empties a required text, the whole suggestion is dropped while the minimum still holds (the later ones first); only at the minimum does it stay, with a fixed text (`messages.py`, wording approved by the owner 2026-12-05). This path cannot end in "not enough information".
 - **One `email_agent` per report, in code:** the one named in "where to start" stays, else the first. If that leaves fewer than the minimum, the step is retried; if the retry does no better, the report stands with at least 2 suggestions, also above the 1-4 size class. A visitor must not be told the site said too little because the model repeated itself. Text elsewhere in the report may still refer to a dropped suggestion.
 - **Not tried against real model runs.**
 

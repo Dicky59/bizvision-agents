@@ -327,7 +327,7 @@ def test_only_the_sentence_with_an_amount_is_dropped(text: str) -> None:
     assert clean.pain_point_note == "" and clean.where_to_start.opportunity_number == 3
 
 
-def test_a_suggestion_that_is_all_amount_still_stays() -> None:
+def test_an_emptied_required_text_gets_a_fixed_one() -> None:
     priced = opportunity(
         1,
         process_name="Laskut (35 €)",
@@ -343,6 +343,40 @@ def test_a_suggestion_that_is_all_amount_still_stays() -> None:
     assert first.process_name == "Laskut"
     assert first.why_time_consuming == messages.WHY_REMOVED["fi"]
     assert first.how_ai_helps == messages.HOW_REMOVED["fi"]
+
+
+@pytest.mark.parametrize(
+    ("count", "empty", "kept"),
+    [
+        (4, (2,), [1, 3, 4]),  # dropped: three remain
+        (3, (2,), [1, 2, 3]),  # at the minimum: stays, with the fixed text
+        (4, (2, 3), [1, 2, 4]),  # one can go, the later one
+    ],
+)
+def test_an_emptied_suggestion_goes_only_while_the_minimum_holds(
+    count: int, empty: tuple[int, ...], kept: list[int]
+) -> None:
+    items = [
+        opportunity(n, **({"how_ai_helps": "Hinta on 40 euroa."} if n in empty else {}))
+        for n in range(1, count + 1)
+    ]
+    draft = Opportunities.model_validate_json(opportunities_json(items, start=2))
+    expendable = validate.emptied_by_euros(draft)
+    assert expendable == set(empty)
+    result = validate.build_report(
+        Profile.model_validate_json(profile_json()),
+        validate.without_euros(draft, "fi"),
+        pages(),
+        assessment_config(),
+        "fi",
+        "250+",
+        has_pain_point=False,
+        expendable=expendable,
+    )
+    assert result is not None
+    names = [o.process_name for o in result.opportunities]
+    assert names == [f"Mahdollisuus {n}" for n in kept]
+    assert result.where_to_start.process_name in names
 
 
 @pytest.mark.parametrize(("start", "stays"), [(1, 1), (2, 2), (3, 1)])
