@@ -53,7 +53,7 @@ limits:
 retention_days: 90
 
 assessment:
-  enabled: true
+  enabled: false # turned on at A6 (go-live)
   model: claude-sonnet-5-5 # profile and opportunities
   max_pages: 10
   monthly_budget_eur: 15 # assessment_* operations only; limits.monthly_budget_eur also applies
