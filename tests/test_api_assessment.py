@@ -470,3 +470,36 @@ async def test_no_token_or_personal_data_in_request_or_error_logs(
     )
     assert not [s for s in secret_texts if str(s) in server_side]
     assert server_side
+
+
+async def test_the_operators_own_runs_do_not_use_up_the_daily_cap(sessionmaker: SM) -> None:
+    async with tenant(sessionmaker, daily_cap=1) as t, client_for(deps(sessionmaker)) as c:
+        async with sessionmaker() as s, s.begin():
+            for _ in range(3):
+                await repo.create_assessment(
+                    s,
+                    t.id,
+                    assessment_id=uuid.uuid4(),
+                    language="fi",
+                    url="https://x.test/",
+                    normalised_domain="x.test",
+                    industry="other",
+                    company_size="1-4",
+                    pain_point=None,
+                    token_hash=uuid.uuid4().hex,
+                    expires_at=datetime.now(UTC) + timedelta(days=1),
+                    run_by_caller=True,
+                )
+        assert [(await create(c, t)).status_code for _ in range(2)] == [202, 429]
+
+
+async def test_polling_a_waiting_assessment_kicks_again(sessionmaker: SM) -> None:
+    runner = FakeRunner()
+    async with tenant(sessionmaker) as t, client_for(deps(sessionmaker, runner)) as c:
+        made = (await create(c, t)).json()
+        one = f"/v1/assessment/{t.slug}/{made['assessment_id']}"
+        await c.get(one, headers=with_token(made["token"]))
+        assert runner.kicks == 2
+        await finish(sessionmaker, t.id, made["assessment_id"])
+        await c.get(one, headers=with_token(made["token"]))
+        assert runner.kicks == 2

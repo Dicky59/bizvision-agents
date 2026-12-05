@@ -15,8 +15,10 @@ services:
     image: bizvision-agents:prod
     env_file: .env # server-only file, never in git
     restart: unless-stopped
-    # 15 s for open requests + 90 s for running assessment jobs + a margin (Dockerfile CMD)
-    stop_grace_period: 120s
+    # open requests get 15 s (Dockerfile CMD)
+    stop_grace_period: 20s
+    environment:
+      ASSESSMENT_WORKER_URL: http://worker:8001 # assessment jobs run there, not here
     expose:
       - "8000" # reachable by caddy on the compose network only, not published to the host
     healthcheck:
@@ -25,6 +27,39 @@ services:
         - python
         - -c
         - "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"
+      interval: 15s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+    logging: *logging
+
+  # Assessment jobs. Separate, so that a deploy does not keep the API (and chat) down while a
+  # job finishes. Not published: only the api reaches it, on the compose network.
+  worker:
+    image: bizvision-agents:prod # built by the api service
+    pull_policy: never
+    command:
+      - uvicorn
+      - api.worker:app
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8001"
+      - --no-access-log
+      - --timeout-graceful-shutdown
+      - "5"
+    env_file: .env
+    restart: unless-stopped
+    # running jobs get 90 s (jobs.DRAIN_S) after the 5 s for open requests, plus a margin
+    stop_grace_period: 120s
+    expose:
+      - "8001"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/healthz', timeout=2)"
       interval: 15s
       timeout: 3s
       start_period: 20s

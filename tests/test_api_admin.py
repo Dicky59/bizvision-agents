@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from api.deps import ApiDeps
 from api.ratelimit import InMemoryLimiter
 from api.routers import admin
+from core.assessments import repository as assessment_repo
 from core.db.models import Tenant, UsageEvent
 from core.embeddings.client import EmbeddingClient
 from core.leads import repository as lead_repo
@@ -264,3 +265,29 @@ async def test_leads_list_is_tenant_scoped(sessionmaker: SM) -> None:
     assert [x["email"] for x in r.json()] == ["a@example.com"]
     assert "secret@example.com" not in r.text and paged.json() == []
     assert unauth.status_code == 401
+
+
+async def test_assessments_are_listed_per_tenant_without_form_text(sessionmaker: SM) -> None:
+    async with api_tenant(sessionmaker) as t, api_tenant(sessionmaker) as other:
+        async with sessionmaker() as s, s.begin():
+            await assessment_repo.create_assessment(
+                s,
+                t.id,
+                assessment_id=uuid.uuid4(),
+                language="fi",
+                url="https://x.test/salainen-polku",
+                normalised_domain="x.test",
+                industry="other",
+                company_size="1-4",
+                pain_point="Salainen huoli",
+                token_hash="f" * 64,
+                expires_at=datetime.now(UTC),
+            )
+        async with client_for(make_deps(sessionmaker)) as c:
+            mine = await c.get(f"/v1/admin/tenants/{t.slug}/assessments", headers=AUTH)
+            theirs = await c.get(f"/v1/admin/tenants/{other.slug}/assessments", headers=AUTH)
+            nobody = await c.get(f"/v1/admin/tenants/{t.slug}/assessments")
+    assert nobody.status_code == 401 and theirs.json() == []
+    [item] = mine.json()
+    assert (item["status"], item["normalised_domain"]) == ("pending", "x.test")
+    assert not [s for s in ("Salainen", "salainen", "f" * 64) if s in mine.text]

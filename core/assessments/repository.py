@@ -55,6 +55,7 @@ async def create_assessment(
         company_size=company_size,
         pain_point=pain_point,
         visitor_has=list(visitor_has) or None,
+        run_by_caller=run_by_caller,
         token_hash=token_hash,
         expires_at=expires_at,
     )
@@ -231,9 +232,12 @@ async def lock_creation(session: AsyncSession, tenant_id: uuid.UUID) -> None:
 
 
 async def count_created_since(session: AsyncSession, tenant_id: uuid.UUID, since: datetime) -> int:
-    """For the daily cap. Failed ones count too: they cost money."""
+    """For the daily cap: visitors' assessments. Failed ones count too, as they cost money;
+    the operator's own CLI and eval runs do not."""
     stmt = select(func.count()).where(
-        Assessment.tenant_id == tenant_id, Assessment.created_at > since
+        Assessment.tenant_id == tenant_id,
+        Assessment.created_at > since,
+        Assessment.run_by_caller.is_(False),
     )
     return (await session.execute(stmt)).scalar_one()
 

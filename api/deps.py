@@ -3,6 +3,7 @@
 External collaborators are injectable (`ApiDeps`) so tests need no keys and no network.
 """
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -83,17 +84,55 @@ async def _visitor_crawl(url: str, max_pages: int) -> SiteCrawl:
         return await crawl_site(url, client, max_pages=max_pages)
 
 
+class RemoteRunner:
+    """The API's side of a separate worker (`api.worker`): it only says that there is work. A lost
+    kick costs a delay, not a job: the worker looks when it starts, and a visitor's next status
+    poll kicks again."""
+
+    def __init__(self, url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._url = f"{url.rstrip('/')}/kick"
+        self._transport = transport
+        self.pending: set[asyncio.Task[None]] = set()
+
+    def start(self) -> None: ...
+
+    def kick(self) -> None:
+        if self.pending:  # one on its way is enough
+            return
+        task = asyncio.create_task(self._send())
+        self.pending.add(task)
+        task.add_done_callback(self.pending.discard)
+
+    async def _send(self) -> None:
+        try:
+            async with httpx.AsyncClient(
+                transport=self._transport, timeout=3, trust_env=False
+            ) as client:
+                (await client.post(self._url)).raise_for_status()
+        except httpx.HTTPError as e:
+            log.warning("assessment worker not reached: %s", type(e).__name__)
+
+    async def stop(self) -> None:
+        await asyncio.gather(*self.pending, return_exceptions=True)
+
+
+def in_process_runner() -> JobRunner | None:
+    """None without an Anthropic key: its jobs could only fail."""
+    s = get_settings()
+    if not s.anthropic_api_key:
+        log.warning("assessment jobs are off: ANTHROPIC_API_KEY not set")
+        return None
+    sm = get_sessionmaker()
+    llm = LLMClient(AnthropicProvider(s.anthropic_api_key), sm, BudgetGuard(sm), s.eur_per_usd)
+    return InProcessRunner(sm, lambda: llm, _visitor_crawl)
+
+
 def default_job_runner() -> JobRunner | None:
-    """One per process. None without an Anthropic key: its jobs could only fail."""
+    """One per process: the worker's kicker if there is a worker, else the runner itself."""
     global _job_runner
     if _job_runner is None:
-        s = get_settings()
-        if not s.anthropic_api_key:
-            log.warning("assessment jobs are off: ANTHROPIC_API_KEY not set")
-            return None
-        sm = get_sessionmaker()
-        llm = LLMClient(AnthropicProvider(s.anthropic_api_key), sm, BudgetGuard(sm), s.eur_per_usd)
-        _job_runner = InProcessRunner(sm, lambda: llm, _visitor_crawl)
+        url = get_settings().assessment_worker_url
+        _job_runner = RemoteRunner(url) if url else in_process_runner()
     return _job_runner
 
 

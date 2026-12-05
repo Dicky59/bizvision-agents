@@ -40,5 +40,5 @@ HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
     CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
 # One process: the rate limiter is in-memory (ADR-006). uvicorn must NOT interpret
 # X-Forwarded-For; the app does (TRUSTED_PROXY_COUNT=1 behind Caddy). See ADR-008.
-# On SIGTERM open requests get 15 s, then the assessment jobs up to 90 s (jobs.DRAIN_S).
+# On SIGTERM open requests get 15 s. Assessment jobs run in the `worker` service (compose).
 CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--timeout-graceful-shutdown", "15"]

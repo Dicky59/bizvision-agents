@@ -134,12 +134,36 @@ async def test_docs_can_be_enabled_for_development(monkeypatch: pytest.MonkeyPat
         get_settings.cache_clear()
 
 
+def _seconds(value: str) -> int:
+    return int(value.removesuffix("s"))
+
+
+def _services() -> dict:
+    compose = (ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    return yaml.safe_load(compose)["services"]
+
+
 def test_a_stop_leaves_time_for_requests_and_running_assessments() -> None:
-    compose = yaml.safe_load((ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8"))
-    grace = int(compose["services"]["api"]["stop_grace_period"].removesuffix("s"))
+    api, worker = _services()["api"], _services()["worker"]
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     requests = int(re.findall(r'"--timeout-graceful-shutdown", "(\d+)"', dockerfile)[0])
-    assert grace > requests + DRAIN_S
+    assert requests < _seconds(api["stop_grace_period"]) <= 30
+    command = worker["command"]
+    drain = int(command[command.index("--timeout-graceful-shutdown") + 1]) + DRAIN_S
+    assert _seconds(worker["stop_grace_period"]) > drain
+
+
+def test_jobs_run_in_the_worker_which_nothing_outside_reaches() -> None:
+    api, worker = _services()["api"], _services()["worker"]
+    assert api["environment"]["ASSESSMENT_WORKER_URL"] == "http://worker:8001"
+    assert worker["image"] == api["image"] and "api.worker:app" in worker["command"]
+    assert "ports" not in worker and "8001" in worker["healthcheck"]["test"][-1]
+    assert "worker" not in (ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+
+
+def test_deploy_replaces_the_api_before_it_waits_for_the_worker() -> None:
     deploy = (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
-    commands = [line for line in deploy.splitlines() if line.strip().startswith("$C ")]
+    commands = [line.strip() for line in deploy.splitlines() if line.strip().startswith("$C ")]
+    ups = [c for c in commands if c.startswith("$C up")]
+    assert ups[:2] == ["$C up -d --no-deps api", "$C up -d --remove-orphans"]
     assert not [c for c in commands if re.search(r"\s(-t|--timeout)[\s=]\d", c)]

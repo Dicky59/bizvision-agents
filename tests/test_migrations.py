@@ -171,3 +171,21 @@ async def test_0008_adds_visitor_has_and_downgrades(
             assert (await conn.execute(query)).first() is None
     finally:
         run_alembic(test_database_url, "upgrade", "head")
+
+
+async def test_0009_adds_run_by_caller_and_downgrades(
+    test_engine: AsyncEngine, test_database_url: str
+) -> None:
+    query = text(
+        "SELECT data_type, is_nullable, column_default FROM information_schema.columns "
+        "WHERE table_name = 'assessments' AND column_name = 'run_by_caller'"
+    )
+    run_alembic(test_database_url, "upgrade", "head")
+    try:
+        async with test_engine.connect() as conn:
+            assert (await conn.execute(query)).one() == ("boolean", "NO", "false")
+        run_alembic(test_database_url, "downgrade", "0008")
+        async with test_engine.connect() as conn:
+            assert (await conn.execute(query)).first() is None
+    finally:
+        run_alembic(test_database_url, "upgrade", "head")

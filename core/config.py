@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     admin_api_key: str = ""
     # signs the assessment link tokens; at least 32 characters
     assessment_token_secret: str = ""
+    # set where the jobs run in their own worker (production); empty: the API runs them
+    assessment_worker_url: str = ""
     public_base_url: str = "http://localhost:8000"
     trusted_proxy_count: int = 0
     log_level: str = "INFO"

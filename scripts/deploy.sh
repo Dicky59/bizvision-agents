@@ -52,9 +52,9 @@ C="docker compose -f docker-compose.prod.yml"
 $C build </dev/null
 $C run --rm -T --no-deps caddy caddy validate --config /etc/caddy/Caddyfile </dev/null
 $C run --rm -T api alembic upgrade head </dev/null
-# No -t/--timeout here: it would override stop_grace_period and kill running assessments.
-# With jobs running, replacing the api container can take up to two minutes of downtime.
-$C up -d --remove-orphans
+# The api first, on its own: the old worker may take two minutes to finish its jobs, and the
+# site must not wait for that.
+$C up -d --no-deps api
 echo -n "waiting for api to become healthy"
 for _ in $(seq 1 30); do
   status="$(docker inspect --format '{{.State.Health.Status}}' "$($C ps -q api)" 2>/dev/null || true)"
@@ -62,6 +62,10 @@ for _ in $(seq 1 30); do
   echo -n "."; sleep 2
 done
 [ "${status:-}" = "healthy" ] || { echo; echo "api is not healthy:"; $C logs --tail 50 api; exit 1; }
+# Then the rest, the worker included. No -t/--timeout here: it would override
+# stop_grace_period and kill running assessments.
+echo "replacing the worker (waits for running assessments, up to two minutes)"
+$C up -d --remove-orphans
 # The Caddyfile is a single-file bind mount: `up -d` does not notice that it changed, and the
 # checkout replaces the file, so a running container keeps the old one. Recreating also drops the
 # old container's log file. Costs a few seconds of downtime.

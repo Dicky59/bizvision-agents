@@ -97,6 +97,7 @@ uv run uvicorn api.main:app --reload --port 8000
 | `GET /v1/widget/{tenant}/config` | Public widget config (whitelisted fields) |
 | `POST /v1/assistant/{tenant}/chat` | SSE stream: `meta`, `token`*, `sources`, `lead_form`, `done`, `error` |
 | `POST /v1/assistant/{tenant}/leads` | Lead with explicit consent; the tenant is notified by email |
+| `/v1/admin/tenants/{slug}/assessments` | Assessments, metadata only |
 | `/v1/assessment/...` | Assessment: create, status/preview, report by token, unlock (`X-Assessment-Token`) |
 | `/v1/admin/...` | Tenants, ingest, files, FAQ, usage, leads (`Authorization: Bearer $ADMIN_API_KEY`) |
 | `GET /widget.v1.js` | The built widget (`Cache-Control: public, max-age=86400`) |

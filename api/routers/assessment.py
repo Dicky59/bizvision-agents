@@ -271,11 +271,15 @@ async def status(
     slug: str,
     assessment_id: uuid.UUID,
     tenant: PublicTenant,
+    deps: Deps,
     session: Session,
     token: Token = None,
 ) -> Response:
     _settings(tenant)
-    return await _show(session, tenant, await _row(session, tenant, token, assessment_id))
+    found = await _row(session, tenant, token, assessment_id)
+    if found[0].status == "pending" and (runner := deps.job_runner()) is not None:
+        runner.kick()  # in case the first kick never reached the worker
+    return await _show(session, tenant, found)
 
 
 @router.post("/{slug}/{assessment_id}/unlock", response_model=AssessmentView)

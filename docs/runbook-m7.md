@@ -249,7 +249,9 @@ By hand, in addition:
 ## Assessment: secret and restarts
 
 - `ASSESSMENT_TOKEN_SECRET` in the server `.env` signs the report links. **Rotating it stops A5 from rebuilding links for existing reports** (the reminder and any re-sent email): the rebuilt token no longer matches the stored hash. Links already sent keep working, because the lookup uses the hash. Rotate only if the secret may have leaked, and then also delete the affected assessments if their links must stop working.
-- A deploy or restart waits for running assessments: up to 15 s for open requests, then 90 s for jobs (`stop_grace_period: 120s`). The site answers 502 meanwhile. Do not pass `-t` to `docker compose up|stop|restart` for the api: it cuts the wait. A job that does not finish uses its one retry.
+- Assessment jobs run in the `worker` service (same image, `api.worker:app`, not published). Logs: `docker compose -f docker-compose.prod.yml logs worker`. The api tells it about new work over the compose network (`ASSESSMENT_WORKER_URL`).
+- A deploy replaces the api first (down for seconds), then the worker, which waits up to 90 s for running jobs (`stop_grace_period: 120s`). Do not pass `-t` to `docker compose up|stop|restart` for the worker: it cuts the wait. A job that does not finish uses its one retry. A plain `docker compose up -d` after a build may replace both at once; use `scripts/deploy.sh`.
+- If the worker is down, assessments stay `pending` and are run when it comes back.
 - A host reboot may allow less time than that (the Docker daemon has its own shutdown timeout; not verified here). The job is then retried after the restart.
 
 ## Rollback

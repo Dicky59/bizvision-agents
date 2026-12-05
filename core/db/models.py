@@ -197,6 +197,10 @@ class Assessment(IdTimestampMixin, Base):
     pain_point: Mapped[str | None] = mapped_column(Text)
     # ids from the form's fixed list; NULL when nothing was ticked
     visitor_has: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    # a CLI or eval run: never claimed by the runner, not counted in the daily cap
+    run_by_caller: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     crawl_cache_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("assessment_crawls.id", ondelete="SET NULL"),

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from api.deps import ApiDeps, Deps, Session, ip_of
 from api.errors import ApiError
 from api.ratelimit import enforce
+from core.assessments import repository as assessment_repo
 from core.db.models import Tenant
 from core.ingest.errors import FileTooLarge, IngestError, UnsupportedFile
 from core.ingest.files import MAX_FILE_BYTES
@@ -205,6 +206,8 @@ async def usage(
 class LeadOut(BaseModel):
     id: uuid.UUID
     created_at: datetime
+    source: str
+    assessment_id: uuid.UUID | None
     name: str
     email: str
     phone: str | None
@@ -225,3 +228,34 @@ async def list_leads(
 ) -> list[LeadOut]:
     rows = await lead_repo.list_leads(session, tenant.id, limit=limit, offset=offset)
     return [LeadOut.model_validate(r, from_attributes=True) for r in rows]
+
+
+class AssessmentOut(BaseModel):
+    """For following the funnel and its failures. No form text, report or token hashes."""
+
+    id: uuid.UUID
+    created_at: datetime
+    status: str
+    error_code: str | None
+    attempts: int
+    language: str
+    normalised_domain: str
+    industry: str
+    company_size: str
+    run_by_caller: bool
+    cost_eur: float
+    completed_at: datetime | None
+    unlocked_at: datetime | None
+    email_link_opened_at: datetime | None
+    expires_at: datetime
+
+
+@router.get("/tenants/{slug}/assessments")
+async def list_assessments(
+    tenant: AdminTenant,
+    session: Session,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[AssessmentOut]:
+    rows = await assessment_repo.list_assessments(session, tenant.id, limit=limit, offset=offset)
+    return [AssessmentOut.model_validate(r, from_attributes=True) for r in rows]

@@ -537,3 +537,8 @@ The detector and the profile step miss things a company has. Asking is cheaper t
 - `notify-pending` skips assessment leads until A5 gives them their own notification: **until then nobody is told of an unlock.**
 - The database engine hides statement parameters, so a failed statement cannot put names, addresses or form text into a log.
 
+### A4.4: worker, admin listing, daily cap
+- **The job runner is its own compose service** (`worker`, same image). Waiting for jobs on deploy must not take chat down. The api kicks it with `POST http://worker:8001/kick`; a visitor's status poll of a waiting assessment kicks again, and the worker looks for work when it starts. No `LISTEN/NOTIFY` (Neon suspends idle connections) and no idle polling. Locally, without `ASSESSMENT_WORKER_URL`, the API still runs the jobs itself.
+- **`assessments.run_by_caller`** (migration 0009): CLI and eval runs do not count toward the daily cap. Their money still counts toward the budgets.
+- **Admin:** `GET /v1/admin/tenants/{slug}/assessments` lists metadata only; leads show `source` and `assessment_id`.
+- **Consequence:** two processes. The worker keeps its own 60 s budget cache; the per-IP limiter stays in the api.
