@@ -61,6 +61,7 @@ bizvision.fi/kartoitus (Next.js, client form; the browser calls the API directly
    │ GET  /v1/assessment/{tenant}/{id}         → status, progress, preview | report
    │ POST /v1/assessment/{tenant}/{id}/unlock  (name, email, checkboxes)
    │      the token travels in a request header, never in an API URL
+   │ GET  /v1/assessment/{tenant}/report        → the same view, found by the token alone
    ▼
 agents.bizvision.fi  (api/routers/assessment.py)
    ▼

@@ -82,7 +82,8 @@ async def list_unnotified(
 ) -> list[Lead]:
     stmt = (
         select(Lead)
-        .where(Lead.tenant_id == tenant_id, Lead.notified_at.is_(None))
+        # assessment leads get their own notification (A5): this one is worded for chat
+        .where(Lead.tenant_id == tenant_id, Lead.source == "chat", Lead.notified_at.is_(None))
         .order_by(Lead.created_at)
         .limit(limit)
     )

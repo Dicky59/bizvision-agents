@@ -528,3 +528,12 @@ The detector and the profile step miss things a company has. Asking is cheaper t
 - The behaviour with ticked items has not been through the A3 evals.
 - A deploy during a job costs that job one attempt; a second interruption fails it.
 - The runner is off without `ANTHROPIC_API_KEY`. `ASSESSMENT_TOKEN_SECRET` (at least 32 characters) is needed from A4.3, also on the server before A6.
+
+### A4.3: the public endpoints
+- `POST /v1/assessment/{tenant}`, `GET .../{id}`, `GET .../report` (token only), `POST .../{id}/unlock`. The token is read from `X-Assessment-Token` only. A missing, wrong, expired or mismatched token all answer 404.
+- Honeypot field `fax` (`website` would read as the form's own address field).
+- A spent budget refuses at creation (503), so it uses up neither the visitor's go nor the daily cap. The daily cap is a rolling 24 h, counted under a per-tenant advisory lock.
+- Of the error codes, a visitor sees `unreachable`, `blocked` and `robots_disallowed`; everything else is `internal`.
+- `notify-pending` skips assessment leads until A5 gives them their own notification: **until then nobody is told of an unlock.**
+- The database engine hides statement parameters, so a failed statement cannot put names, addresses or form text into a log.
+

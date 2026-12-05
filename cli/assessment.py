@@ -15,7 +15,7 @@ import json
 import secrets
 import uuid
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, get_args
 
@@ -43,9 +43,6 @@ from core.llm.pricing import get_model_info
 from core.tenants.config import Lang
 from evals.assessment import snapshots
 from evals.assessment.cases import Case, load_cases
-
-# a never-unlocked assessment is kept this long (spec §6)
-_LOCKED_RETENTION = timedelta(days=7)
 
 app = typer.Typer(help="Assessment tool (phase 2)", no_args_is_help=True)
 
@@ -308,7 +305,7 @@ def run_cmd(
                 run_by_caller=True,
                 # nobody gets a link to a CLI run: a hash of nothing anyone holds
                 token_hash=hashlib.sha256(secrets.token_bytes(32)).hexdigest(),
-                expires_at=now + _LOCKED_RETENTION,
+                expires_at=now + repo.LOCKED_RETENTION,
             )
         async with deps.DEPS.make_visitor_client() as client:
 

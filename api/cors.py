@@ -1,6 +1,6 @@
 """Per-tenant CORS as a pure ASGI middleware (streaming-safe).
 
-The allowed origins depend on the tenant in the URL (`/v1/<widget|assistant>/{tenant}/...`), so
+The allowed origins depend on the tenant in the URL (the segment after the product name), so
 Starlette's static CORSMiddleware does not fit. Only an origin listed in the tenant's
 `allowed_origins` gets `Access-Control-Allow-Origin`; everything else gets no CORS headers (the
 route's own origin check then rejects it). Preflights are answered here.
@@ -16,9 +16,9 @@ from core.tenants.service import get_tenant, origin_allowed
 
 OriginCheck = Callable[[str, str], Awaitable[bool]]  # (tenant slug, origin) -> allowed
 
-_PATH = re.compile(r"^/v1/(?:widget|assistant)/([^/]+)/")
+_PATH = re.compile(r"^/v1/(?:widget|assistant|assessment)/([^/]+)(?:/|$)")
 ALLOW_METHODS = b"GET, POST, OPTIONS"
-ALLOW_HEADERS = b"content-type"
+ALLOW_HEADERS = b"content-type, x-assessment-token"
 MAX_AGE = b"600"
 EXPOSE_HEADERS = b"Retry-After"  # else browser JS cannot read it on a cross-origin 429
 

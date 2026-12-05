@@ -13,8 +13,14 @@ from core.db.url import normalize_db_url
 
 
 def make_engine(url: str) -> AsyncEngine:
+    # hide_parameters: a failed statement is logged without its values, which hold form input,
+    # names and addresses
     return create_async_engine(
-        normalize_db_url(url), pool_size=5, max_overflow=5, pool_pre_ping=True
+        normalize_db_url(url),
+        pool_size=5,
+        max_overflow=5,
+        pool_pre_ping=True,
+        hide_parameters=True,
     )
 
 

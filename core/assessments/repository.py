@@ -7,7 +7,7 @@ Inputs and results can hold personal data: contents are never logged.
 import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import and_, delete, exists, func, or_, select, update
@@ -20,6 +20,10 @@ Status = Literal["pending", "crawling", "analysing", "writing", "ready", "insuff
 FINISHED: frozenset[Status] = frozenset({"ready", "insufficient", "failed"})
 IN_PROGRESS: tuple[Status, ...] = ("crawling", "analysing", "writing")
 MAX_ATTEMPTS = 2  # the first run and one retry
+LOCKED_RETENTION = timedelta(days=7)  # until unlocked (spec §6)
+# report emails to one address (spec §2.5)
+RECIPIENT_PER_DAY = 1
+RECIPIENT_PER_30_DAYS = 3
 
 
 async def create_assessment(
@@ -218,6 +222,90 @@ async def count_unfinished(session: AsyncSession, tenant_id: uuid.UUID, *, now: 
         ),
     )
     return (await session.execute(stmt)).scalar_one()
+
+
+async def lock_creation(session: AsyncSession, tenant_id: uuid.UUID) -> None:
+    """Held to the end of the transaction: count and insert as one step, per tenant."""
+    key = func.hashtextextended(f"assessment-create:{tenant_id}", 0)
+    await session.execute(select(func.pg_advisory_xact_lock(key)))
+
+
+async def count_created_since(session: AsyncSession, tenant_id: uuid.UUID, since: datetime) -> int:
+    """For the daily cap. Failed ones count too: they cost money."""
+    stmt = select(func.count()).where(
+        Assessment.tenant_id == tenant_id, Assessment.created_at > since
+    )
+    return (await session.execute(stmt)).scalar_one()
+
+
+async def unlock(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    assessment_id: uuid.UUID,
+    *,
+    now: datetime,
+    email_token_hash: str,
+    expires_at: datetime,
+    reminder_consent: bool,
+) -> bool:
+    """Unlock a ready assessment, once. False if it already was, or is not ready."""
+    stmt = (
+        update(Assessment)
+        .where(
+            Assessment.tenant_id == tenant_id,
+            Assessment.id == assessment_id,
+            Assessment.status == "ready",
+            Assessment.unlocked_at.is_(None),
+        )
+        .values(
+            unlocked_at=now,
+            email_token_hash=email_token_hash,
+            expires_at=expires_at,
+            reminder_consent_at=now if reminder_consent else None,
+        )
+    )
+    return (await session.execute(stmt)).rowcount > 0  # type: ignore[attr-defined]
+
+
+async def mark_email_opened(
+    session: AsyncSession, tenant_id: uuid.UUID, assessment_id: uuid.UUID, *, now: datetime
+) -> bool:
+    """Only the first opening is recorded."""
+    stmt = (
+        update(Assessment)
+        .where(
+            Assessment.tenant_id == tenant_id,
+            Assessment.id == assessment_id,
+            Assessment.email_link_opened_at.is_(None),
+        )
+        .values(email_link_opened_at=now)
+    )
+    return (await session.execute(stmt)).rowcount > 0  # type: ignore[attr-defined]
+
+
+async def recipient_may_be_mailed(
+    session: AsyncSession, tenant_id: uuid.UUID, email: str, *, now: datetime
+) -> bool:
+    """Whether another report email to this address is within the limits."""
+    sent = Assessment.report_emailed_at
+    stmt = (
+        select(
+            func.count().filter(sent > now - timedelta(days=1)),
+            func.count(),
+        )
+        .select_from(Assessment)
+        .where(
+            Assessment.tenant_id == tenant_id,
+            sent > now - timedelta(days=30),
+            exists().where(
+                Lead.tenant_id == tenant_id,
+                Lead.assessment_id == Assessment.id,
+                func.lower(Lead.email) == email.strip().lower(),
+            ),
+        )
+    )
+    day, month = (await session.execute(stmt)).one()
+    return day < RECIPIENT_PER_DAY and month < RECIPIENT_PER_30_DAYS
 
 
 async def save_result(
