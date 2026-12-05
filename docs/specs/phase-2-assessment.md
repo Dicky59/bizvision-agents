@@ -1,6 +1,6 @@
 # Phase 2 — AI automation assessment tool ("kartoitustyökalu")
 
-**Status:** In progress (A1 and A2 implemented, not deployed). Amended 2026-11-30 after the spec review and again with A2 (ADR-012).
+**Status:** In progress (A3 closed, A1–A4 implemented, not deployed; see §13). Amended 2026-11-30 after the spec review and again with A2 (ADR-012).
 **Owner:** Pekka Laine / BizVision Oy
 **Depends on:** Phase 1 (in production at agents.bizvision.fi)
 **Done when:** a visitor on bizvision.fi/kartoitus enters their company website, sees a personalised preview in about 1–2 minutes, unlocks the full report and receives a link to a private report page by email, and BizVision gets a lead notification. A visitor who ticked the reminder box and opened the emailed link gets one reminder 3 days later.
@@ -73,7 +73,7 @@ agents/assessment/  (pipeline, prompts, schemas)
    └─ core/leads (lead record)                ← reuse/extend
 ```
 
-- **Job model:** assessments run as background jobs, not inside the HTTP request. Rows carry a status (`pending → crawling → analysing → writing → ready | insufficient | failed`). The runner must survive an API restart: on startup, pending/in-progress jobs with a stale heartbeat are retried once or marked failed. **At most 2 jobs run at once.** Single instance is fine (ADR-008); keep it behind a small interface so a separate worker can replace it later.
+- **Job model:** assessments run as background jobs, not inside the HTTP request. Rows carry a status (`pending → crawling → analysing → writing → ready | insufficient | failed`). The runner must survive an API restart: on startup, pending/in-progress jobs with a stale heartbeat are retried once or marked failed. **At most 2 jobs run at once.** Single instance is fine (ADR-008); keep it behind a small interface so a separate worker can replace it later. (A4: in production the jobs run in their own `worker` service, ADR-014.)
 - **Orchestration:** a plain linear pipeline, **no LangGraph** (ADR-010).
 - **Polling, not SSE,** for progress.
 - **Tokens** are derived, `HMAC-SHA256(ASSESSMENT_TOKEN_SECRET, assessment_id | purpose)`, so a retry or the reminder can rebuild a link; the database stores only hashes, so a database leak alone exposes no links. Purposes: `view` (returned to the browser, also used in the lead notification), `email` (only ever in the visitor's emails) and `unsubscribe`.
@@ -147,7 +147,7 @@ For `bizvision`, the overall `limits.monthly_budget_eur` rises from 30 to **45**
 
 ## 8. Abuse, cost and privacy
 
-- **Rate limits:** per IP (3/h, 10/day, in-memory limiter as for chat, ADR-006), also on unlock. Per tenant: daily cap **counted from the database** (it survives restarts), the assessment monthly budget and the overall monthly budget. At most 2 concurrent jobs (the 60 s budget cache lets parallel jobs overshoot slightly).
+- **Rate limits:** per IP (3/h, 10/day, in-memory limiter as for chat, ADR-006), also on unlock. Per tenant: daily cap **counted from the database** (it survives restarts), the assessment monthly budget and the overall monthly budget. The daily cap counts failed jobs and leaves out CLI and eval runs. At most 2 concurrent jobs (the 60 s budget cache lets parallel jobs overshoot slightly).
 - **Mail abuse** (ADR-009): anyone can type any address, so mail to visitors is fixed text + link only, limited per recipient (1/24 h, 3/30 d, from the database), and the reminder requires an opened email link.
 - **Captcha:** not at launch (consistent with the chat decision). If abuse appears, add Cloudflare Turnstile to the form + API. Design the API so a token field can be added without breaking the site.
 - **Cost target:** ≤ EUR 0.15 per assessment (raised from 0.10 when Sonnet was chosen); log it per assessment (`cost_eur`) and show totals in `bv usage`.
@@ -217,3 +217,29 @@ Scoring per report:
 2. ~~**A3:** Haiku vs Sonnet.~~ Decided 2026-11-30: Sonnet.
 3. **A5:** Reminder scheduling. Proposal: a systemd timer, run together with the hourly `notify-pending` job so Neon wakes once (ADR-001, ADR-008).
 4. **A6:** Whether to add the assessment to the header nav or only as CTAs.
+
+## 13. Handoff (2026-12-05)
+
+### State
+- **A3 closed** (gate met, ADR-013). Frozen at tag `a3-freeze`.
+- **A4 done** (A4.1–A4.4, ADR-014): `visitor_has`, tokens, job runner in its own `worker` service, public endpoints, admin listing, migrations 0008 and 0009. **Not deployed.**
+- **Pushed:** `origin/master` is at `35a825a`, and the tag `a3-freeze` is pushed. All A4 commits and this handoff are local only. Check with `git log origin/master..master`.
+- Last quality gates: 1030 passed, 17 deselected. Dev database at migration 0009.
+
+### Open items
+1. **Names check.** The latest run on the company's own site named a person, which the prompt forbids and no code catches. Proposed: a check in code, not more prompt text. Not decided, not built.
+2. **Early backend deploy: plan to be made.** Nothing decided yet. Known needs: `ASSESSMENT_TOKEN_SECRET` in the server `.env`, migrations 0008 and 0009 (on a Neon branch first, ADR-001), and checking `scripts/deploy.sh` with the worker. Never tried: that script on a server, stopping the worker container during a job, and API-to-worker calls over the compose network. Until A5 nobody is notified of an unlock.
+3. **A5 plan: to be made** (scope in §11, scheduling question in §12).
+4. **Final 3-site check before A6.** Which sites and what passes: to be agreed with the owner.
+5. **Form question on the website (A6):** the optional multi-select (chat, online booking, client portal, newsletter) with locale strings and a privacy-notice check. Backend is done.
+6. **Honeypot `fax` (A6):** the site form must include it, hidden.
+7. **Product catalogue as chat grounding** (ADR-013): the rule is in the prompt and the judge, never tried against model runs.
+8. **A chat suggestion judged unfounded** on a health-sector tuning case in the 2026-12-05 rerun (price list and FAQ pages, no stated concern). Look at whether the report prompt or the judge is wrong. One run.
+9. Also seen in that rerun: more unsupported frequency words ("usein") on one property-management case (4 warnings, 1 before). One run, cause unknown.
+10. The behaviour with ticked `visitor_has` items has had no eval run beyond one manual run.
+
+### Rules that keep applying
+- **The repository is public.** Before any push, scan all unpushed commits (diffs and messages) for eval company names and domains. Vendor names are fine. Push only after the owner confirms.
+- **No server or Neon commands** from Claude Code: the owner runs them.
+- **The owner rates holdout reports first**, blind, before any judge output.
+- Prompt examples never come from eval cases (CLAUDE.md rule 4).

@@ -542,3 +542,8 @@ The detector and the profile step miss things a company has. Asking is cheaper t
 - **`assessments.run_by_caller`** (migration 0009): CLI and eval runs do not count toward the daily cap. Their money still counts toward the budgets.
 - **Admin:** `GET /v1/admin/tenants/{slug}/assessments` lists metadata only; leads show `source` and `assessment_id`.
 - **Consequence:** two processes. The worker keeps its own 60 s budget cache; the per-IP limiter stays in the api.
+
+### Added 2026-12-05, same phase
+- **What a company does for others is not how it works itself** (both assessment prompts, owner). A report had read a problem the company solves for its customers as its own way of working. No examples in the rule. One rerun of the case and four others, one run each: the invented claim did not recur.
+- **The report refers to the form** for ticked items, never "the visitor reports" (owner).
+- **Graceful shutdown** (owner): on stop the runner claims nothing more and waits up to 90 s for running jobs, then cancels; a cancelled job uses its retry.
