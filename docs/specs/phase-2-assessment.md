@@ -227,7 +227,7 @@ Scoring per report:
 - Last quality gates: 1030 passed, 17 deselected. Dev database at migration 0009.
 
 ### Open items
-1. **Names check.** The latest run on the company's own site named a person, which the prompt forbids and no code catches. Proposed: a check in code, not more prompt text. Not decided, not built.
+1. **Names check: built** (2026-12-05, `agents/assessment/names.py`, ADR-014). Not yet seen in a real run. It misses names that are not on the given-name list, in no `first.last@` address and next to no job title.
 2. **Early backend deploy: plan to be made.** Nothing decided yet. Known needs: `ASSESSMENT_TOKEN_SECRET` in the server `.env`, migrations 0008 and 0009 (on a Neon branch first, ADR-001), and checking `scripts/deploy.sh` with the worker. Never tried: that script on a server, stopping the worker container during a job, and API-to-worker calls over the compose network. Until A5 nobody is notified of an unlock.
 3. **A5 plan: to be made** (scope in §11, scheduling question in §12).
 4. **Final 3-site check before A6** (settled by the owner, 2026-12-05):

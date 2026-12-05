@@ -5,6 +5,7 @@ from collections.abc import Collection, Sequence
 
 from agents.assessment import messages
 from agents.assessment.industries import MAX_HOURS_PER_OPPORTUNITY
+from agents.assessment.names import NO_NAMES, PersonNames
 from agents.assessment.schemas import (
     DraftOpportunity,
     ExistingCapability,
@@ -43,59 +44,70 @@ def min_opportunities(company_size: str) -> int:
     return MIN_OPPORTUNITIES_SMALLEST if company_size == "1-4" else MIN_OPPORTUNITIES
 
 
-def _priced(o: DraftOpportunity) -> bool:
+def _banned(text: str, names: PersonNames) -> bool:
+    """Text a report must not carry: a money amount, or a person named on the site."""
+    return bool(EUROS.search(text)) or names.found_in(text)
+
+
+def _dirty(o: DraftOpportunity, names: PersonNames) -> bool:
     text = (o.process_name, o.why_time_consuming, o.how_ai_helps, o.builds_on_existing)
-    return any(EUROS.search(t) for t in text)
+    return any(_banned(t, names) for t in text)
 
 
-def states_euros(draft: Opportunities) -> bool:
-    """Whether the model's own text names money, also a price copied from the site."""
+def needs_cleaning(draft: Opportunities, names: PersonNames = NO_NAMES) -> bool:
+    """Whether the model's own text names money (also a price copied from the site) or a person."""
     closing = (draft.pain_point_note, draft.where_to_start.reason)
-    return any(map(_priced, draft.opportunities)) or any(EUROS.search(t) for t in closing)
+    return any(_dirty(o, names) for o in draft.opportunities) or any(
+        _banned(t, names) for t in closing
+    )
 
 
-def _without_priced_sentences(text: str) -> str:
-    return " ".join(s for s in _SENTENCE_END.split(text) if not EUROS.search(s))
+def _clean_sentences(text: str, names: PersonNames) -> str:
+    return " ".join(s for s in _SENTENCE_END.split(text) if not _banned(s, names))
 
 
-def _without_amount(name: str) -> str:
-    """A name is not made of sentences, so only the amount itself goes."""
-    return " ".join(EUROS.sub("", _AMOUNT.sub("", name)).split()).strip(" ,:;-–()")
+def _clean_name(heading: str, names: PersonNames) -> str:
+    """A heading is not made of sentences, so only the amount or the person's name goes."""
+    if EUROS.search(heading):
+        heading = EUROS.sub("", _AMOUNT.sub("", heading))
+    if names.found_in(heading):
+        heading = names.removed_from(heading)
+    return " ".join(heading.split()).strip(" ,:;-–()")
 
 
-def emptied_by_euros(draft: Opportunities) -> set[int]:
-    """1-based numbers of the suggestions in which removing amounts leaves a required text empty.
+def emptied_by_cleaning(draft: Opportunities, names: PersonNames = NO_NAMES) -> set[int]:
+    """1-based numbers of the suggestions in which cleaning leaves a required text empty.
     `build_report` drops these first, as long as the minimum holds."""
 
     def emptied(o: DraftOpportunity) -> bool:
         texts = (o.why_time_consuming, o.how_ai_helps)
-        return (bool(EUROS.search(o.process_name)) and not _without_amount(o.process_name)) or any(
-            EUROS.search(t) and not _without_priced_sentences(t) for t in texts
+        return (_banned(o.process_name, names) and not _clean_name(o.process_name, names)) or any(
+            _banned(t, names) and not _clean_sentences(t, names) for t in texts
         )
 
     return {number for number, o in enumerate(draft.opportunities, 1) if emptied(o)}
 
 
-def without_euros(draft: Opportunities, language: Lang) -> Opportunities:
-    """The draft without the sentences that state an amount. A required text that had no other
-    sentence gets a fixed one, so that every suggestion is still usable."""
+def cleaned(draft: Opportunities, language: Lang, names: PersonNames = NO_NAMES) -> Opportunities:
+    """The draft without the sentences that state an amount or name a person. A required text that
+    had no other sentence gets a fixed one, so that every suggestion is still usable."""
 
     def clean(o: DraftOpportunity) -> DraftOpportunity:
-        if not _priced(o):
+        if not _dirty(o, names):
             return o
-        name, why, how = o.process_name, o.why_time_consuming, o.how_ai_helps
-        if EUROS.search(name):
-            name = _without_amount(name) or messages.UNNAMED_OPPORTUNITY[language]
-        if EUROS.search(why):
-            why = _without_priced_sentences(why) or messages.WHY_REMOVED[language]
-        if EUROS.search(how):
-            how = _without_priced_sentences(how) or messages.HOW_REMOVED[language]
+        title, why, how = o.process_name, o.why_time_consuming, o.how_ai_helps
+        if _banned(title, names):
+            title = _clean_name(title, names) or messages.UNNAMED_OPPORTUNITY[language]
+        if _banned(why, names):
+            why = _clean_sentences(why, names) or messages.WHY_REMOVED[language]
+        if _banned(how, names):
+            how = _clean_sentences(how, names) or messages.HOW_REMOVED[language]
         return o.model_copy(
             update={
-                "process_name": name,
+                "process_name": title,
                 "why_time_consuming": why,
                 "how_ai_helps": how,
-                "builds_on_existing": _without_priced_sentences(o.builds_on_existing),
+                "builds_on_existing": _clean_sentences(o.builds_on_existing, names),
             }
         )
 
@@ -104,9 +116,9 @@ def without_euros(draft: Opportunities, language: Lang) -> Opportunities:
         update={
             "opportunities": [clean(o) for o in draft.opportunities],
             "where_to_start": start.model_copy(
-                update={"reason": _without_priced_sentences(start.reason)}
+                update={"reason": _clean_sentences(start.reason, names)}
             ),
-            "pain_point_note": _without_priced_sentences(draft.pain_point_note),
+            "pain_point_note": _clean_sentences(draft.pain_point_note, names),
         }
     )
 
@@ -217,20 +229,21 @@ def build_report(
     minimum: int | None = None,
     expendable: Collection[int] = (),
     has_chat: bool = False,
+    names: PersonNames = NO_NAMES,
 ) -> Report | None:
     """None if too few opportunities hold up (`minimum`, by default `min_opportunities`).
     A second `email_agent` suggestion is dropped, and so are the `expendable` ones (the model's
     numbers), the last first, while more than the minimum remain. With `has_chat` (the visitor
     said so) every `assistant` suggestion goes: extending a chat belongs in the audit."""
     crawled = _crawled(pages)
-    names = {p.id: p.name[language] for p in config.packages}
+    package_names = {p.id: p.name[language] for p in config.packages}
     cap = MAX_HOURS_PER_OPPORTUNITY[company_size]
     # (the model's 1-based number, the opportunity)
     valid = [
         (number, o)
         for number, d in enumerate(draft.opportunities, 1)
         if not (has_chat and d.package == "assistant")
-        and (o := _opportunity(d, crawled, names, cap)) is not None
+        and (o := _opportunity(d, crawled, package_names, cap)) is not None
     ]
     start = draft.where_to_start.opportunity_number
     required = minimum or min_opportunities(company_size)
@@ -246,11 +259,15 @@ def build_report(
     if chosen is None or not reason:
         chosen, reason = kept[0][1], messages.START_WITH_FIRST[language]
     company = plain_text(profile.company_name)[:MAX_COMPANY_NAME_CHARS]
+    # the summary comes from the profile step, so it is cleaned here: no retry would change it
+    summary = plain_text(profile.summary)
+    if names.found_in(summary):
+        summary = _clean_sentences(summary, names) or company
     return Report(
         language=language,
         title=messages.TITLE[language].format(company=company or "?"),
         company_name=company,
-        company_summary=plain_text(profile.summary),
+        company_summary=summary,
         opportunities=[o for _, o in kept],
         # without a concern in the form there is nothing a note could be about
         pain_point_note=plain_text(draft.pain_point_note) if has_pain_point else "",

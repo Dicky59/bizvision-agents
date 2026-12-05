@@ -4,6 +4,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -414,3 +415,29 @@ async def test_a_dropped_chat_suggestion_never_ends_in_not_enough_information(
     assert result.status == "ready" and result.report is not None
     assert [o.package for o in result.report.opportunities] == ["custom", "custom"]
     assert len(provider.calls) == 3  # retried once before settling for two
+
+
+async def test_a_person_named_on_the_site_never_reaches_the_report(
+    sessionmaker: SM, tenant_id: uuid.UUID, base: str
+) -> None:
+    class Named(FakeCrawl):
+        async def __call__(self, url: str, max_pages: int) -> SiteCrawl:
+            site = await super().__call__(url, max_pages)
+            first = replace(site.pages[0], text=f"{site.pages[0].text} Pekka Virtanen vastaa.")
+            return replace(site, pages=[first, *site.pages[1:]])
+
+    items = [
+        opportunity(1, base, how_ai_helps="Tekoäly laatii luonnoksen. Virtanen hyväksyy sen."),
+        *(opportunity(n, base) for n in (2, 3)),
+    ]
+    draft = opportunities_json(items, base=base, note="Pekalle jää tarkistus.")
+    profile = profile_json(base, existing_digital=[], summary="Pienyritys. Pekka Virtanen johtaa.")
+    provider = ScriptedStops(profile, draft, draft)
+    result, row = await run(
+        sessionmaker, tenant_id, base, provider, Named(base), use_cache=False, store_cache=False
+    )
+    assert result.status == "ready" and len(provider.calls) == 3
+    shown = json.dumps([row.result, row.preview], ensure_ascii=False)
+    assert not [n for n in ("Pekka", "Pekal", "Virtanen") if n in shown]
+    assert result.report is not None and result.report.company_summary == "Pienyritys."
+    assert result.report.opportunities[0].how_ai_helps == "Tekoäly laatii luonnoksen."

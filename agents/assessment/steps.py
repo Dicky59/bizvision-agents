@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from agents.assessment import inputs, validate
 from agents.assessment.industries import MAX_HOURS_PER_OPPORTUNITY
 from agents.assessment.llm_call import CallContext, InvalidOutput, structured_call
+from agents.assessment.names import person_names
 from agents.assessment.schemas import Opportunities, Profile, Report
 from core.ingest.features import DetectedFeature
 from core.ingest.site_crawl import SitePage
@@ -81,6 +82,7 @@ async def write_report(
         # only then: with nothing ticked the prompt is the one the A3 gate passed
         system += "\n" + inputs.render("visitor_has")
     has_chat = "chat" in visitor.has
+    names = person_names(pages, profile.company_name)
     already_has = inputs.numbered_capabilities(
         stated
         + [
@@ -117,6 +119,7 @@ async def write_report(
             minimum=minimum,
             expendable=expendable,
             has_chat=has_chat,
+            names=names,
         )
 
     def code_drops(draft: Opportunities) -> bool:
@@ -144,9 +147,10 @@ async def write_report(
             last_error = e
             continue
         readable = True
-        if validate.states_euros(draft):
-            log.warning("assessment %s attempt %d: euro amount", ctx.assessment_id, attempt)
-            held.append((validate.without_euros(draft, language), validate.emptied_by_euros(draft)))
+        if validate.needs_cleaning(draft, names):
+            log.warning("assessment %s attempt %d: amount or name", ctx.assessment_id, attempt)
+            clean = validate.cleaned(draft, language, names)
+            held.append((clean, validate.emptied_by_cleaning(draft, names)))
             continue
         if (report := build(draft, set())) is not None:
             return report

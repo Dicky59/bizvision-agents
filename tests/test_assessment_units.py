@@ -319,9 +319,9 @@ def test_only_the_sentence_with_an_amount_is_dropped(text: str) -> None:
     both = f"Tekoäly laatii luonnoksen. {text} Ihminen hyväksyy."
     items = [opportunity(1, how_ai_helps=both), *(opportunity(n) for n in (2, 3))]
     draft = Opportunities.model_validate_json(opportunities_json(items, start=3, note=text))
-    assert validate.states_euros(draft)
-    clean = validate.without_euros(draft, "fi")
-    assert not validate.states_euros(clean)
+    assert validate.needs_cleaning(draft)
+    clean = validate.cleaned(draft, "fi")
+    assert not validate.needs_cleaning(clean)
     assert clean.opportunities[0].how_ai_helps == "Tekoäly laatii luonnoksen. Ihminen hyväksyy."
     assert clean.opportunities[0].evidence_urls == draft.opportunities[0].evidence_urls
     assert clean.pain_point_note == "" and clean.where_to_start.opportunity_number == 3
@@ -335,10 +335,8 @@ def test_an_emptied_required_text_gets_a_fixed_one() -> None:
         how_ai_helps="Hinta on 40 euroa.",
     )
     items = [priced, *(opportunity(n) for n in (2, 3))]
-    clean = validate.without_euros(
-        Opportunities.model_validate_json(opportunities_json(items)), "fi"
-    )
-    assert not validate.states_euros(clean)
+    clean = validate.cleaned(Opportunities.model_validate_json(opportunities_json(items)), "fi")
+    assert not validate.needs_cleaning(clean)
     first = clean.opportunities[0]
     assert first.process_name == "Laskut"
     assert first.why_time_consuming == messages.WHY_REMOVED["fi"]
@@ -361,11 +359,11 @@ def test_an_emptied_suggestion_goes_only_while_the_minimum_holds(
         for n in range(1, count + 1)
     ]
     draft = Opportunities.model_validate_json(opportunities_json(items, start=2))
-    expendable = validate.emptied_by_euros(draft)
+    expendable = validate.emptied_by_cleaning(draft)
     assert expendable == set(empty)
     result = validate.build_report(
         Profile.model_validate_json(profile_json()),
-        validate.without_euros(draft, "fi"),
+        validate.cleaned(draft, "fi"),
         pages(),
         assessment_config(),
         "fi",
@@ -390,7 +388,7 @@ def test_a_second_email_agent_is_dropped(start: int, stays: int) -> None:
 
 def test_a_word_that_only_starts_like_euro_is_not_an_amount() -> None:
     draft = opportunities_json([opportunity(1, how_ai_helps="Euroopan unionin säännöt.")])
-    assert not validate.states_euros(Opportunities.model_validate_json(draft))
+    assert not validate.needs_cleaning(Opportunities.model_validate_json(draft))
 
 
 def test_what_the_visitor_ticked_becomes_entries_in_the_lists_own_order() -> None:

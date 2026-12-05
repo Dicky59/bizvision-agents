@@ -547,3 +547,9 @@ The detector and the profile step miss things a company has. Asking is cheaper t
 - **What a company does for others is not how it works itself** (both assessment prompts, owner). A report had read a problem the company solves for its customers as its own way of working. No examples in the rule. One rerun of the case and four others, one run each: the invented claim did not recur.
 - **The report refers to the form** for ticked items, never "the visitor reports" (owner).
 - **Graceful shutdown** (owner): on stop the runner claims nothing more and waits up to 90 s for running jobs, then cancels; a cancelled job uses its retry.
+
+### Person names are removed in code (2026-12-05, owner)
+- **Context:** a report named a person although the prompts forbid it.
+- **Decision:** names are collected from all crawled pages (given-name list, `first.last@` addresses, words next to a job title). A draft containing one is retried; then the sentence is dropped, with the same drop-or-fallback order as euro amounts. A heading loses the name's words; the company summary is cleaned without a retry. The company's own name may contain a person's name and stays.
+- **No NER library or model call:** deterministic, free, no new dependency.
+- **Consequences:** a name none of the three sources finds gets through. A false match costs a sentence, and a retry costs about one report step. Checked against the local snapshots without model runs.
