@@ -26,6 +26,8 @@ RECIPIENT_PER_DAY = 1
 RECIPIENT_PER_30_DAYS = 3
 REPORT_EMAIL_RETRY_FOR = timedelta(hours=24)  # after the unlock
 ABANDONED_CLAIM = timedelta(minutes=15)  # a sender that never reported back
+REMINDER_CUT_OFF = timedelta(days=14)  # after the report email
+ONE_REMINDER_PER_ADDRESS = timedelta(days=30)
 
 
 async def create_assessment(
@@ -402,6 +404,116 @@ async def finish_report_email(
     if sent:
         values["report_emailed_at"] = now
     return await _set(session, tenant_id, assessment_id, **values)
+
+
+def _reminder_due(
+    tenant_id: uuid.UUID, now: datetime, delay: timedelta
+) -> tuple[ColumnElement[bool], ...]:
+    """A claim is never taken over: whoever claimed may have sent it (never twice)."""
+    return (
+        Assessment.tenant_id == tenant_id,
+        Assessment.reminder_consent_at.is_not(None),
+        Assessment.email_link_opened_at.is_not(None),
+        Assessment.unsubscribed_at.is_(None),
+        Assessment.reminder_claimed_at.is_(None),
+        Assessment.reminder_sent_at.is_(None),
+        Assessment.report_emailed_at <= now - delay,
+        Assessment.report_emailed_at > now - REMINDER_CUT_OFF,
+        Assessment.expires_at > now,
+    )
+
+
+async def due_reminder(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    assessment_id: uuid.UUID,
+    *,
+    now: datetime,
+    delay: timedelta,
+) -> Assessment | None:
+    stmt = select(Assessment).where(
+        *_reminder_due(tenant_id, now, delay), Assessment.id == assessment_id
+    )
+    return (await session.execute(stmt.with_for_update())).scalar_one_or_none()
+
+
+async def list_due_reminders(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    *,
+    now: datetime,
+    delay: timedelta,
+    limit: int = 100,
+) -> list[uuid.UUID]:
+    stmt = (
+        select(Assessment.id)
+        .where(*_reminder_due(tenant_id, now, delay))
+        .order_by(Assessment.report_emailed_at)
+        .limit(limit)
+    )
+    return list((await session.execute(stmt)).scalars())
+
+
+async def recipient_may_be_reminded(
+    session: AsyncSession, tenant_id: uuid.UUID, email: str, *, now: datetime
+) -> bool:
+    """Not if the address has unsubscribed on any stored assessment, or was reminded lately."""
+    reminded = func.coalesce(Assessment.reminder_sent_at, Assessment.reminder_claimed_at)
+    stmt = select(func.count()).where(
+        Assessment.tenant_id == tenant_id,
+        or_(
+            Assessment.unsubscribed_at.is_not(None),
+            reminded > now - ONE_REMINDER_PER_ADDRESS,
+        ),
+        exists().where(
+            Lead.tenant_id == tenant_id,
+            Lead.assessment_id == Assessment.id,
+            func.lower(Lead.email) == email.strip().lower(),
+        ),
+    )
+    return (await session.execute(stmt)).scalar_one() == 0
+
+
+async def claim_reminder(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    assessment_id: uuid.UUID,
+    *,
+    now: datetime,
+    unsubscribe_token_hash: str,
+) -> bool:
+    return await _set(
+        session,
+        tenant_id,
+        assessment_id,
+        reminder_claimed_at=now,
+        unsubscribe_token_hash=unsubscribe_token_hash,
+    )
+
+
+async def finish_reminder(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    assessment_id: uuid.UUID,
+    *,
+    sent: bool,
+    now: datetime,
+) -> bool:
+    """Sent: marked so. Else the claim is given back; only for a send certainly not made."""
+    values: dict[str, Any] = {"reminder_sent_at": now} if sent else {"reminder_claimed_at": None}
+    return await _set(session, tenant_id, assessment_id, **values)
+
+
+async def unsubscribe(
+    session: AsyncSession, tenant_id: uuid.UUID, token_hash: str, *, now: datetime
+) -> bool:
+    """False for an unknown token. Repeating keeps the first time. Works after expiry too."""
+    stmt = (
+        update(Assessment)
+        .where(Assessment.tenant_id == tenant_id, Assessment.unsubscribe_token_hash == token_hash)
+        .values(unsubscribed_at=func.coalesce(Assessment.unsubscribed_at, now))
+    )
+    return (await session.execute(stmt)).rowcount > 0  # type: ignore[attr-defined]
 
 
 async def save_result(

@@ -1,0 +1,13 @@
+Hello,
+
+You'll find your assessment here: {{ link }}
+
+If you'd like to go through the results together, you can book the free AI audit: {{ audit_url }}
+
+This is the only reminder we send.
+
+{{ signature.name }}
+{{ signature.company }}{% if signature.city %}, {{ signature.city }}{% endif %}
+
+
+If you don't want any more messages from us: {{ unsubscribe_link }}

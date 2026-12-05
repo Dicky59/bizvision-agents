@@ -62,6 +62,7 @@ bizvision.fi/kartoitus (Next.js, client form; the browser calls the API directly
    │ POST /v1/assessment/{tenant}/{id}/unlock  (name, email, checkboxes)
    │      the token travels in a request header, never in an API URL
    │ GET  /v1/assessment/{tenant}/report        → the same view, found by the token alone
+   │ POST /v1/assessment/{tenant}/unsubscribe   → 204, the unsubscribe token in the header
    ▼
 agents.bizvision.fi  (api/routers/assessment.py)
    ▼
@@ -200,7 +201,7 @@ Scoring per report:
 - **A3 — Evals:** eval set, runner, frozen snapshots, detected site features (forms, chat and booking widgets); evaluate Sonnet's quality (no model comparison); **owner reviews reports and tunes prompts**. Gate: launch bar met. **Closed 2026-12-04: gate met** (new holdout 5/5 good, 0 invented facts, owner's blind marks; ADR-013).
 - **A4.1, form question** (decided 2026-12-04, backend done 2026-12-05; website part in A6): an optional multi-select, "does the site already have": chat, online booking, client portal, newsletter. (No "other" and no free text field: the pain point field covers free description. Owner, 2026-12-05.) Data model: `assessments.visitor_has` (text array, nullable, from a fixed list; no free text), in the migration, the create endpoint and its tests. Pipeline: each answer joins `already_has` as the most trusted source, marked as the visitor's own statement; a ticked chat rules out a chat assistant (**enforced in code**: every `assistant` suggestion is dropped; extending an existing chat belongs in the audit), a ticked booking rules out booking (prompt only: it has no package). The detector still runs, and an unticked box proves nothing. Website: the field on both form pages, with locale strings and a privacy-notice check.
 - **A4 — API + jobs. Implemented 2026-12-05** (jobs in a separate `worker` service; CLI and eval runs outside the daily cap; decided 2026-12-05: failed jobs count toward the daily cap; a test proves that tokens never appear in request, error or job logs; a token stops working at the latest when retention deletes the assessment): endpoints (including the token-only lookup), background runner (2 concurrent, restart recovery), polling, unlock and gating, rate limits, DB-counted daily cap and recipient limits, token handling, CORS changes, admin listing.
-- **A5 — Emails** (A5.1, report email and lead notification, implemented 2026-12-05; A5.2, reminder and unsubscribe, next): report email, lead notification, reminder job, unsubscribe. `notify-pending` and lead notification must dispatch by `source` (today they assume chat leads). Unsubscribe uses a confirm page with POST, because mail scanners follow GET links; consider `List-Unsubscribe` headers.
+- **A5 — Emails** (A5.1, report email and lead notification, implemented 2026-12-05; A5.2, reminder and unsubscribe, implemented 2026-12-05): report email, lead notification, reminder job, unsubscribe. `notify-pending` and lead notification must dispatch by `source` (today they assume chat leads). Unsubscribe uses a confirm page with POST, because mail scanners follow GET links; consider `List-Unsubscribe` headers.
 - **A6 — Site + go-live** (the form must include the honeypot field `fax`, hidden): site pages, bot info page and privacy notice (bizvision repo), run the migration on a Neon branch first (ADR-001), deploy, smoke tests (extend `scripts/smoke.sh`), real-device check.
 
 ### Fallback if A3's last holdout run misses the bar: manual approval
@@ -233,7 +234,7 @@ Scoring per report:
 ### Open items
 1. **Names check: built** (2026-12-05, `agents/assessment/names.py`, ADR-014). Not yet seen in a real run. It misses names that are not on the given-name list, in no `first.last@` address and next to no job title.
 2. **Early backend deploy: planned, not run** (`docs/runbook-a4-deploy.md`; `tenants/bizvision.yaml` now has the assessment disabled). Known needs: `ASSESSMENT_TOKEN_SECRET` in the server `.env`, migrations 0008 and 0009 (on a Neon branch first, ADR-001), and checking `scripts/deploy.sh` with the worker. Never tried: that script on a server, stopping the worker container during a job, and API-to-worker calls over the compose network. Until A5 nobody is notified of an unlock.
-3. **A5:** plan approved 2026-12-05 (ADR-015). A5.1 done, A5.2 (reminder, unsubscribe) next. The site pages `/kartoitus/raportti`, `/kartoitus/lopeta` and their English pages are A6.
+3. **A5:** plan approved 2026-12-05 (ADR-015). A5.1 and A5.2 done. The site pages `/kartoitus/raportti`, `/kartoitus/lopeta` and their English pages are A6.
 4. **Final 3-site check before A6** (settled by the owner, 2026-12-05):
    - Three new sites the owner picks before A6, unseen by any tuning: independent SMEs in industries we cover, one of them with a product catalogue (tests the catalogue rule).
    - Run blind (`--blind`). The owner rates the reports before anyone else.

@@ -34,13 +34,14 @@ SM = async_sessionmaker[AsyncSession]
 
 
 class Outbox:
-    def __init__(self, ok: bool = True) -> None:
+    def __init__(self, ok: bool = True, refused: bool = False) -> None:
         self.ok = ok
+        self.refused = refused
         self.messages: list[EmailMessage] = []
 
     async def send(self, message: EmailMessage) -> SendResult:
         self.messages.append(message)
-        return SendResult(ok=self.ok)
+        return SendResult(ok=self.ok, refused=self.refused)
 
 
 async def unlocked(
@@ -290,3 +291,152 @@ async def test_visitor_mail_carries_the_tenants_sender_name_at_the_same_address(
         '"Maija Esimerkki, Testi" <ai@notify.test>',
         "BizVision AI <ai@notify.test>",
     ]
+
+
+async def reminder_ready(
+    sm: SM,
+    tid: uuid.UUID,
+    email: str = "testi@example.com",
+    changes: dict[str, object] | None = None,
+) -> uuid.UUID:
+    """Unlocked, mailed 4 days ago and opened; `changes` override columns."""
+    aid = await unlocked(sm, tid, email)
+    now = datetime.now(UTC)
+    values: dict[str, object] = {
+        "report_emailed_at": now - timedelta(days=4),
+        "email_link_opened_at": now - timedelta(days=3),
+    } | (changes or {})
+    async with sm() as s, s.begin():
+        row = await repo.get_assessment(s, tid, aid)
+        for name, value in values.items():
+            setattr(row, name, value)
+    return aid
+
+
+async def remind(sm: SM, tid: uuid.UUID, outbox: Outbox) -> tuple[int, int, int]:
+    res = await emails.send_due_reminders(sm, outbox, tid, config(), backoff=())
+    return res.sent, res.failed, res.skipped
+
+
+async def test_the_reminder_is_fixed_text_with_its_three_links_and_goes_once(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    aid = await reminder_ready(sessionmaker, tenant_id)
+    outbox = Outbox()
+    assert await remind(sessionmaker, tenant_id, outbox) == (1, 0, 0)
+    assert await remind(sessionmaker, tenant_id, outbox) == (0, 0, 0)
+    [mail] = outbox.messages
+    assert mail.subject == "Ehditkö lukea tekoälykartoituksesi?"
+    assert "https://a.test/r#" + tokens.derive(SECRET, aid, "email") in mail.text
+    assert "https://a.test/u#" + tokens.derive(SECRET, aid, "unsubscribe") in mail.text
+    assert "https://a.test/fi" in mail.text and "Tämä on ainoa muistutus" in mail.text
+    assert mail.reply_to == "a@t.fi" and mail.idempotency_key == f"reminder/{aid}"
+    assert not [s for s in ("NIMI", "LOMAKETEKSTI", "sivu.test") if s in mail.text]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"reminder_consent_at": None},
+        {"email_link_opened_at": None},
+        {"unsubscribed_at": datetime.now(UTC)},
+        {"report_emailed_at": None},
+        {"report_emailed_at": datetime.now(UTC) - timedelta(days=2)},
+        {"report_emailed_at": datetime.now(UTC) - timedelta(days=15)},
+        {"expires_at": datetime.now(UTC) - timedelta(minutes=1)},
+        {"reminder_claimed_at": datetime.now(UTC) - timedelta(days=1)},
+    ],
+)
+async def test_each_condition_alone_stops_the_reminder(
+    sessionmaker: SM, tenant_id: uuid.UUID, changes: dict[str, object]
+) -> None:
+    await reminder_ready(sessionmaker, tenant_id, changes=changes)
+    assert await remind(sessionmaker, tenant_id, Outbox()) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("column", ["unsubscribed_at", "reminder_sent_at"])
+async def test_an_address_that_unsubscribed_or_was_reminded_is_left_alone(
+    sessionmaker: SM, tenant_id: uuid.UUID, column: str
+) -> None:
+    await reminder_ready(sessionmaker, tenant_id, changes={column: datetime.now(UTC)})
+    await reminder_ready(sessionmaker, tenant_id, "Testi@example.com")
+    assert await remind(sessionmaker, tenant_id, Outbox()) == (0, 0, 1)
+
+
+async def test_parallel_senders_remind_an_address_once(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    ids = [await reminder_ready(sessionmaker, tenant_id) for _ in range(3)]
+    outbox = Outbox()
+    outcomes = await asyncio.gather(
+        *(emails.send_reminder(sessionmaker, outbox, tenant_id, config(), i) for i in ids)
+    )
+    assert sorted(outcomes) == ["sent", "skipped", "skipped"] and len(outbox.messages) == 1
+
+
+@pytest.mark.parametrize(("refused", "tried_again"), [(True, 1), (False, 0)])
+async def test_only_a_certainly_unsent_reminder_is_tried_again(
+    sessionmaker: SM, tenant_id: uuid.UUID, refused: bool, tried_again: int
+) -> None:
+    await reminder_ready(sessionmaker, tenant_id)
+    down = Outbox(ok=False, refused=refused)
+    assert await remind(sessionmaker, tenant_id, down) == (0, 1, 0)
+    assert await remind(sessionmaker, tenant_id, Outbox()) == (tried_again, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("status", "refused"), [(422, True), (429, True), (409, False), (500, False)]
+)
+async def test_what_counts_as_certainly_not_sent(status: int, refused: bool) -> None:
+    transport = httpx.MockTransport(lambda _: httpx.Response(status, json={}))
+    sender = ResendSender("k", "a@b.test", httpx.AsyncClient(transport=transport))
+    result = await sender.send(EmailMessage(to="c@d.test", subject="s", text="t"))
+    assert (result.ok, result.refused) == (False, refused)
+
+
+async def test_unsubscribe_is_idempotent_needs_the_token_and_survives_the_switch(
+    sessionmaker: SM,
+) -> None:
+    api = ApiDeps(sessionmaker=lambda: sessionmaker, job_runner=lambda: FakeRunner())
+    async with tenant(sessionmaker, enabled=False) as t, client_for(api) as c:
+        aid = await reminder_ready(sessionmaker, t.id)
+        await remind(sessionmaker, t.id, Outbox())
+        token = tokens.derive(SECRET, aid, "unsubscribe")
+        url = f"/v1/assessment/{t.slug}/unsubscribe"
+        for bad in ("wrong", tokens.derive(SECRET, aid, "email"), "x" * 500):
+            assert (await c.post(url, headers=with_token(bad))).status_code == 404
+        async with sessionmaker() as s:
+            row = await repo.get_assessment(s, t.id, aid)
+            assert row is not None and row.unsubscribed_at is None
+        first = await c.post(url, headers=with_token(token))
+        async with sessionmaker() as s:
+            row = await repo.get_assessment(s, t.id, aid)
+            assert row is not None and row.unsubscribed_at is not None
+            when = row.unsubscribed_at
+        assert (first.status_code, (await c.post(url, headers=with_token(token))).status_code) == (
+            204,
+            204,
+        )
+        async with sessionmaker() as s:
+            row = await repo.get_assessment(s, t.id, aid)
+            assert row is not None and row.unsubscribed_at == when
+
+
+async def test_reminder_state_stays_within_the_tenant(
+    sessionmaker: SM, tenant_id: uuid.UUID, other_tenant_id: uuid.UUID
+) -> None:
+    aid = await reminder_ready(
+        sessionmaker, tenant_id, changes={"unsubscribe_token_hash": "h" * 64}
+    )
+    now, delay, other = datetime.now(UTC), timedelta(days=3), other_tenant_id
+    async with sessionmaker() as s, s.begin():
+        assert await repo.due_reminder(s, other, aid, now=now, delay=delay) is None
+        assert await repo.list_due_reminders(s, other, now=now, delay=delay) == []
+        assert (
+            await repo.claim_reminder(s, other, aid, now=now, unsubscribe_token_hash="x") is False
+        )
+        assert await repo.finish_reminder(s, other, aid, sent=True, now=now) is False
+        assert await repo.unsubscribe(s, other, "h" * 64, now=now) is False
+        assert await repo.unsubscribe(s, tenant_id, "h" * 64, now=now) is True
+        assert await repo.recipient_may_be_reminded(s, other, "testi@example.com", now=now)
+        assert not await repo.recipient_may_be_reminded(s, tenant_id, "testi@example.com", now=now)

@@ -284,6 +284,19 @@ async def status(
     return await _show(session, tenant, found)
 
 
+@router.post("/{slug}/unsubscribe", status_code=204)
+async def unsubscribe(
+    slug: str, tenant: PublicTenant, session: Session, token: Token = None
+) -> Response:
+    """The site's confirm button. Not behind the enabled switch: it must keep working."""
+    if token and len(token) <= MAX_TOKEN_CHARS:
+        now = await _now(session)
+        if await repo.unsubscribe(session, tenant.id, tokens.token_hash(token), now=now):
+            await session.commit()
+            return Response(status_code=204)
+    raise ApiError(404, "not_found")
+
+
 @router.post("/{slug}/{assessment_id}/unlock", response_model=AssessmentView)
 async def unlock(
     slug: str,

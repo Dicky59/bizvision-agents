@@ -1,0 +1,13 @@
+Hei!
+
+Kartoituksesi löytyy täältä: {{ link }}
+
+Jos haluat käydä tulokset läpi yhdessä, voit varata maksuttoman tekoälyauditoinnin: {{ audit_url }}
+
+Tämä on ainoa muistutus, jonka lähetämme.
+
+{{ signature.name }}
+{{ signature.company }}{% if signature.city %}, {{ signature.city }}{% endif %}
+
+
+Jos et halua meiltä enää viestejä: {{ unsubscribe_link }}

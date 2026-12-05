@@ -572,3 +572,12 @@ The detector and the profile step miss things a company has. Asking is cheaper t
 ### Consequences
 - A skipped recipient is not told; the report stays readable in the browser.
 - The report link leads to a site page that does not exist until A6.
+
+### A5.2: reminder and unsubscribe
+- **Due:** consent, email link opened, `reminder_delay_days` to 14 days after the report email, not expired or unsubscribed, lead still stored. No reminder to an address that unsubscribed on any stored assessment or was reminded in the last 30 days.
+- **Never twice:** claimed first; the claim is never taken over, and is given back only when the mail was certainly not sent (a 4xx other than 409, no connection, no API key).
+- **Unsubscribe** is `POST /v1/assessment/{tenant}/unsubscribe` with the token in the header; idempotent, works while the assessment is stored, also when the assessment tool is switched off.
+
+### Consequences
+- A send with an unknown outcome (timeout, 5xx) after all retries leaves no further attempt.
+- The suppression of an address lasts as long as an unsubscribed assessment is stored (at most the report retention). Report emails the person asks for later are still sent.

@@ -34,6 +34,8 @@ class EmailMessage:
 class SendResult:
     ok: bool
     provider_id: str | None = None
+    # not ok and certainly not sent: refused by the provider, or never reached it
+    refused: bool = False
 
 
 class EmailSender(Protocol):
@@ -45,7 +47,7 @@ class NullSender:
 
     async def send(self, message: EmailMessage) -> SendResult:
         log.warning("email skipped: RESEND_API_KEY is not set")
-        return SendResult(ok=False)
+        return SendResult(ok=False, refused=True)
 
 
 class ResendSender:
@@ -83,10 +85,12 @@ class ResendSender:
             resp = await self._client.post(RESEND_URL, json=payload, headers=headers)
         except httpx.HTTPError as e:
             log.error("resend request failed: %s", type(e).__name__)
-            return SendResult(ok=False)
+            return SendResult(ok=False, refused=isinstance(e, httpx.ConnectError))
         if resp.status_code // 100 != 2:
             log.error("resend rejected the email: status=%s", resp.status_code)
-            return SendResult(ok=False)
+            # 409: the same key is still under way; 5xx: it may have gone out
+            refused = 400 <= resp.status_code < 500 and resp.status_code != 409
+            return SendResult(ok=False, refused=refused)
         try:
             provider_id = resp.json().get("id")
         except ValueError:

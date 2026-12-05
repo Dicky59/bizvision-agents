@@ -65,6 +65,35 @@ def render_report_email(
     )
 
 
+def render_reminder_email(
+    *,
+    to: str,
+    language: Lang,
+    link: str,
+    audit_url: str,
+    unsubscribe_link: str,
+    signature: EmailSignature,
+    reply_to: str,
+    idempotency_key: str,
+    from_name: str = "",
+) -> EmailMessage:
+    ctx: dict[str, object] = {
+        "link": link,
+        "audit_url": audit_url,
+        "unsubscribe_link": unsubscribe_link,
+        "signature": signature,
+    }
+    subject, text = _render("assessment_reminder", language, ctx)
+    return EmailMessage(
+        to=to,
+        subject=subject,
+        text=text,
+        reply_to=reply_to,
+        idempotency_key=idempotency_key,
+        from_name=from_name or None,
+    )
+
+
 @dataclass(frozen=True)
 class AssessmentLead:
     tenant_name: str
