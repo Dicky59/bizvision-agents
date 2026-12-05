@@ -98,7 +98,7 @@ def test_holdout_runs_only_when_asked_for_by_flag() -> None:
 
 def test_load_all_reads_synthetic_and_local_and_refuses_a_shared_id(tmp_path: Path) -> None:
     synthetic = [c.id for c in load_all(tmp_path / "none.yaml")]
-    assert "accounting-with-own-software" in synthetic and len(synthetic) == 6
+    assert "accounting-with-own-software" in synthetic and len(synthetic) == 7
     local = tmp_path / "cases.yaml"
     entry = {"id": synthetic[0], "url": "https://x.test", "industry": "it", "company_size": "1-4"}
     local.write_text(yaml.safe_dump([entry]), encoding="utf-8")

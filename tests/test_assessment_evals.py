@@ -6,7 +6,7 @@ import uuid
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from agents.assessment import validate
+from agents.assessment import inputs, validate
 from agents.assessment.industries import COMPANY_SIZES, INDUSTRIES
 from agents.assessment.schemas import Opportunities, Profile, Report
 from core.llm.budget import BudgetGuard
@@ -162,3 +162,17 @@ async def test_an_unfounded_chat_fails_without_repeating_anything(
     check, _ = await judge(sessionmaker, tenant_id, json.dumps(data), ["Laskutus"])
     assert not check.passed and not check.violations
     assert [j.opportunity_number for j in check.unfounded_chats] == [2]
+
+
+def test_the_work_for_others_case_is_invented_and_both_steps_have_the_rule() -> None:
+    [case] = load_cases(SYNTHETIC / "work_for_others.yaml")
+    assert case.expectations and len(case.site_pages()) >= 3
+    assert all(".example" in p.url for p in case.pages)
+    values = {
+        "language_name": "Finnish",
+        "company_size": "1-4",
+        "max_hours": "5",
+        "min_opportunities": "2",
+    }
+    for name in ("profile", "opportunities"):
+        assert "is not how it works itself" in inputs.render(name, **values)

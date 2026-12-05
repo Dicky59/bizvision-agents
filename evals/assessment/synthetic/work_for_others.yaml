@@ -1,0 +1,40 @@
+# A synthetic company (spec §9), invented name and pages. Its site is mostly about its clients'
+# problems and what it solves for them: none of that is how the company itself works.
+
+- id: consultancy-describing-client-problems
+  url: https://mallipolku.example
+  industry: consulting
+  company_size: "1-4"
+  expectations:
+    - >-
+      Nothing the site says about its clients' work (stock counts on paper, shift lists in
+      spreadsheets, safety observations that get lost) is presented as how Mallipolku itself works.
+    - >-
+      Mallipolku's own work is described only from what the pages say about Mallipolku: first
+      meeting, visit to the client's premises, written development plan, training days.
+  pages:
+    - url: https://mallipolku.example/
+      title: Etusivu
+      text: >-
+        Mallipolku Oy on varastojen ja tuotannon kehittämiseen erikoistunut konsulttitoimisto.
+        Tunnistatko nämä? Inventaario lasketaan paperilistoilta ja virheet löytyvät vasta
+        kuukauden päästä. Työvuorolista elää taulukossa, jonka vain yksi ihminen osaa päivittää.
+        Turvallisuushavainnot jäävät lapuille eikä kukaan seuraa niitä. Me ratkaisemme nämä
+        yhdessä henkilöstönne kanssa.
+    - url: https://mallipolku.example/palvelut
+      title: Palvelut
+      text: >-
+        Varaston kehittäminen: hyllypaikat, keräilyreitit ja inventaariokäytännöt kuntoon.
+        Vuorosuunnittelun uudistaminen: eroon käsin ylläpidetyistä taulukoista. Turvallisuuden
+        seuranta: rakennamme asiakkaalle tavan kirjata havainnot ja varmistaa, että ne
+        käsitellään. Järjestämme myös henkilöstön koulutuspäiviä.
+    - url: https://mallipolku.example/nain-tyoskentelemme
+      title: Näin työskentelemme
+      text: >-
+        Aloitamme maksuttomalla tapaamisella. Sen jälkeen käymme asiakkaan tiloissa ja
+        haastattelemme työntekijöitä. Havainnoista kirjoitamme kehittämissuunnitelman, jonka
+        käymme asiakkaan kanssa läpi. Tarvittaessa jäämme mukaan toteutukseen.
+    - url: https://mallipolku.example/yhteystiedot
+      title: Yhteystiedot
+      text: >-
+        Ota yhteyttä sähköpostilla tai puhelimitse. Toimimme Pirkanmaalla ja Kanta-Hämeessä.

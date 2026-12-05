@@ -23,7 +23,7 @@ runner = CliRunner()
 
 def test_every_committed_case_is_valid_and_invented() -> None:
     cases = [c for path in sorted(SYNTHETIC.glob("*.yaml")) for c in load_cases(path)]
-    assert len(cases) == 6 and len({c.id for c in cases}) == 6
+    assert len(cases) == 7 and len({c.id for c in cases}) == 7
     for case in cases:
         assert case.industry in INDUSTRIES and case.company_size in COMPANY_SIZES
         assert case.pages and not case.holdout
