@@ -204,6 +204,12 @@ Scoring per report:
 - **A5 — Emails** (A5.1, report email and lead notification, implemented 2026-12-05; A5.2, reminder and unsubscribe, implemented 2026-12-05): report email, lead notification, reminder job, unsubscribe. `notify-pending` and lead notification must dispatch by `source` (today they assume chat leads). Unsubscribe uses a confirm page with POST, because mail scanners follow GET links; consider `List-Unsubscribe` headers.
 - **A6 — Site + go-live** (the form must include the honeypot field `fax`, hidden): site pages, bot info page and privacy notice (bizvision repo), run the migration on a Neon branch first (ADR-001), deploy, smoke tests (extend `scripts/smoke.sh`), real-device check.
 
+**A6 launch checklist, mail** (owner, 2026-12-05; SPF, DKIM and DMARC `p=none` passed in the first real send):
+- [ ] Once the report pages exist: test the report email with mail-tester.com.
+- [ ] Send a few to Gmail and Outlook as well as Yahoo.
+- [ ] Consider a visitor-mail address that fits the signature (e.g. `kartoitus@notify.bizvision.fi`).
+- [ ] Consider a multipart text + HTML version if the score suggests it.
+
 ### Fallback if A3's last holdout run misses the bar: manual approval
 
 **Not needed: the bar was met (2026-12-04).** Not built; kept as a plan in case review is wanted later.
