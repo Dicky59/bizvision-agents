@@ -63,8 +63,8 @@ assessment:
   report_retention_days: 90
   reminder_delay_days: 3
   report_url:
-    fi: https://www.bizvision.fi/kartoitus/r
-    en: https://www.bizvision.fi/en/assessment/r
+    fi: https://www.bizvision.fi/kartoitus/raportti
+    en: https://www.bizvision.fi/en/assessment/report
   unsubscribe_url:
     fi: https://www.bizvision.fi/kartoitus/lopeta
     en: https://www.bizvision.fi/en/assessment/unsubscribe

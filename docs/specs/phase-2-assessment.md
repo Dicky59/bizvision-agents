@@ -78,7 +78,7 @@ agents/assessment/  (pipeline, prompts, schemas)
 - **Polling, not SSE,** for progress.
 - **Tokens** are derived, `HMAC-SHA256(ASSESSMENT_TOKEN_SECRET, assessment_id | purpose)`, so a retry or the reminder can rebuild a link; the database stores only hashes, so a database leak alone exposes no links. Purposes: `view` (returned to the browser, also used in the lead notification), `email` (only ever in the visitor's emails) and `unsubscribe`.
 - **No tokens in logs.** uvicorn's access log records query strings (ADR-008), so the API takes the token in a header. This needs the header in the CORS allow list and `assessment` in the CORS path pattern.
-- **Report page:** `bizvision.fi/kartoitus/r#<token>` (and `/en/assessment/r#<token>`). The token is in the URL **fragment**, so it reaches no server, host or analytics log; the page sends `Referrer-Policy: no-referrer`, and analytics must not capture the fragment. The page fetches the report from the API **in the browser** (server-side rendering would fail the Origin check and put every visitor behind one rate-limit address). The API gets a **token-only lookup route** (token in the header, no id in the URL; defined in A4). `noindex`, not in the sitemap. Report pages expire after the report retention period.
+- **Report page:** `bizvision.fi/kartoitus/raportti#<token>` (and `/en/assessment/report#<token>`). The token is in the URL **fragment**, so it reaches no server, host or analytics log; the page sends `Referrer-Policy: no-referrer`, and analytics must not capture the fragment. The page fetches the report from the API **in the browser** (server-side rendering would fail the Origin check and put every visitor behind one rate-limit address). The API gets a **token-only lookup route** (token in the header, no id in the URL; defined in A4). `noindex`, not in the sitemap. Report pages expire after the report retention period.
 - **Gating:** before unlock, the API returns the preview only, never the full result (tested in A4).
 - **Opened email link:** a report request made with the `email` token records `email_link_opened_at`. The `view` token never does.
 
@@ -130,7 +130,7 @@ assessment:
   reminder_delay_days: 3
   audit_url: { fi: https://www.bizvision.fi/ai-audit, en: https://www.bizvision.fi/en/ai-audit }
   # required while enabled: the site pages the emailed links open (token as #fragment)
-  report_url: { fi: .../kartoitus/r, en: .../en/assessment/r }
+  report_url: { fi: .../kartoitus/raportti, en: .../en/assessment/report }
   unsubscribe_url: { fi: .../kartoitus/lopeta, en: .../en/assessment/unsubscribe }
   email_signature: { name: ..., company: ..., city: ... }
   packages:                          # catalogue the model maps opportunities to
@@ -183,7 +183,7 @@ Scoring per report:
 
 ## 10. Site integration (bizvision repo — separate brief)
 
-- Pages: `/kartoitus` + `/en/assessment` (form, progress, preview, unlock), report page `/kartoitus/r` + `/en/assessment/r` (token in the fragment, client-side fetch, noindex, `Referrer-Policy: no-referrer`, no fragment in analytics).
+- Pages: `/kartoitus` + `/en/assessment` (form, progress, preview, unlock), report page `/kartoitus/raportti` + `/en/assessment/report` (token in the fragment, client-side fetch, noindex, `Referrer-Policy: no-referrer`, no fragment in analytics).
 - The form and progress copy promise the preview in "noin 1–2 minuuttia" / "about 1–2 minutes" (§2), never a shorter time.
 - Token in `sessionStorage` while the visitor is in the flow (§2).
 - Checkbox texts exactly as in §2, the required one linking the privacy notice.
@@ -233,7 +233,7 @@ Scoring per report:
 ### Open items
 1. **Names check: built** (2026-12-05, `agents/assessment/names.py`, ADR-014). Not yet seen in a real run. It misses names that are not on the given-name list, in no `first.last@` address and next to no job title.
 2. **Early backend deploy: planned, not run** (`docs/runbook-a4-deploy.md`; `tenants/bizvision.yaml` now has the assessment disabled). Known needs: `ASSESSMENT_TOKEN_SECRET` in the server `.env`, migrations 0008 and 0009 (on a Neon branch first, ADR-001), and checking `scripts/deploy.sh` with the worker. Never tried: that script on a server, stopping the worker container during a job, and API-to-worker calls over the compose network. Until A5 nobody is notified of an unlock.
-3. **A5:** plan approved 2026-12-05 (ADR-015). A5.1 done, A5.2 (reminder, unsubscribe) next. The site pages `.../r` and `.../lopeta` are A6.
+3. **A5:** plan approved 2026-12-05 (ADR-015). A5.1 done, A5.2 (reminder, unsubscribe) next. The site pages `/kartoitus/raportti`, `/kartoitus/lopeta` and their English pages are A6.
 4. **Final 3-site check before A6** (settled by the owner, 2026-12-05):
    - Three new sites the owner picks before A6, unseen by any tuning: independent SMEs in industries we cover, one of them with a product catalogue (tests the catalogue rule).
    - Run blind (`--blind`). The owner rates the reports before anyone else.
