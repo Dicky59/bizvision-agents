@@ -59,8 +59,26 @@ See: `origin/master`; and nothing from `git status`.
 
 ```bash
 git checkout 0e3fc5d
-read -rs NEON_URL        # paste the string, Enter
-export ALEMBIC_DATABASE_URL="postgresql+asyncpg://${NEON_URL#postgresql://}"
+read -rs NEON_URL        # paste the string only (no "psql", no quotes), Enter
+case "$NEON_URL" in
+  postgresql://*|postgres://*) export ALEMBIC_DATABASE_URL="postgresql+asyncpg://${NEON_URL#*://}" ;;
+  *) echo "STOP: the string must start with postgresql:// or postgres://" ;;
+esac
+# shows the URL alembic will use, without user and password
+uv run python -c "import os; from urllib.parse import urlsplit; from core.db.url import normalize_db_url; u = urlsplit(normalize_db_url(os.environ['ALEMBIC_DATABASE_URL'])); print(f'{u.scheme}://***:***@{u.hostname}{u.path}?{u.query}')"
+```
+See exactly this shape, where the host is the **`migration-test`** branch's and has no `-pooler`:
+
+```
+postgresql+asyncpg://***:***@ep-<branch-id>.<region>.aws.neon.tech/<database>?ssl=require
+```
+
+The full value is `postgresql+asyncpg://<user>:<password>@<that host>/<database>?...`. The query is
+converted by `alembic/env.py` with the same function as production's `DATABASE_URL`
+(`core/db/url.py`): `sslmode=require` becomes `ssl=require`, `channel_binding` is dropped, other
+parameters stay. If you see `STOP`, a `KeyError`, `sslmode`, `channel_binding` or `-pooler`, stop.
+
+```bash
 uv run alembic current          # see: 0005   (anything else: stop)
 uv run alembic upgrade head     # see: five "Running upgrade" lines, 0005 -> ... -> 0010
 uv run alembic current          # see: 0010 (head)
@@ -256,19 +274,26 @@ at any other hit and report it.
 
 ## 7. Delete the test tenant
 
-In the Neon console, **SQL editor, branch `production`**. First, the counts before:
+In the Neon console, **SQL editor, branch `production`**. First, the tenant's id:
 
 ```sql
 SELECT id FROM tenants WHERE slug = 'deploytest';
 ```
 See: one UUID. Write it down.
 
+Then, **before deleting** (the usage rows go with the tenant), on the **server**:
+
+```bash
+$C run --rm api bv usage deploytest
+```
+See: the tenant's LLM usage and cost, about EUR 0.40. Write it down.
+
+Back in the SQL editor:
+
 ```sql
 DELETE FROM tenants WHERE slug = 'deploytest';
 ```
-See: 1 row affected. Everything of the tenant goes with it (`ON DELETE CASCADE`), including its
-usage rows: note the cost first if you want it (`$C run --rm api bv usage deploytest`, before the
-delete).
+See: 1 row affected. Everything of the tenant goes with it (`ON DELETE CASCADE`).
 
 Check that nothing remains (put the UUID in place of `<ID>`):
 
