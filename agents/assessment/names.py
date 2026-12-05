@@ -128,5 +128,6 @@ def person_names(pages: Sequence[SitePage], company: str = "") -> PersonNames:
         for first, last in (m.groups() for m in _EMAIL.finditer(text))
         if first.casefold() in GIVEN_NAMES
     ]
-    parts = (part for pair in pairs for part in pair if not _LEGAL_FORM.fullmatch(part))
-    return PersonNames(frozenset(map(_fold, parts)), company)
+    # "Anna Oy" is a firm, not a person
+    people = [pair for pair in pairs if not any(map(_LEGAL_FORM.fullmatch, pair))]
+    return PersonNames(frozenset(_fold(part) for pair in people for part in pair), company)
