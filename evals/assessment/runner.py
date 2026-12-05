@@ -233,6 +233,7 @@ async def _new_row(sm: SessionMaker, tenant_id: uuid.UUID, case: Case, url: str)
             company_size=case.company_size,
             pain_point=case.pain_point,
             visitor_has=case.visitor_has,
+            run_by_caller=True,
             # nobody gets a link to an eval run: a hash of nothing anyone holds
             token_hash=hashlib.sha256(secrets.token_bytes(32)).hexdigest(),
             expires_at=now + timedelta(days=1),

@@ -4,9 +4,11 @@ The row carries the inputs and the progress, so a later job runner can restart f
 be committed before this runs: every usage row refers to it.
 """
 
+import asyncio
+import contextlib
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict, dataclass
 from typing import cast
 
@@ -29,6 +31,7 @@ from core.tenants.config import Lang, TenantConfig
 log = logging.getLogger(__name__)
 
 SessionMaker = async_sessionmaker[AsyncSession]
+HEARTBEAT_S = 20.0  # the job runner calls a job dead after several missed ones
 # (url, max_pages) -> the crawl; the caller supplies the HTTP client and resolver
 Crawl = Callable[[str, int], Awaitable[SiteCrawl]]
 
@@ -62,6 +65,30 @@ class _Run:
             await repo.set_status(
                 s, self.tenant_id, self.assessment_id, status, now=now, error_code=error_code
             )
+
+    @contextlib.asynccontextmanager
+    async def heartbeat(self) -> AsyncIterator[None]:
+        """Beat while the stages run: status changes alone would not show a long one as alive."""
+
+        async def loop() -> None:
+            while True:
+                await asyncio.sleep(HEARTBEAT_S)
+                try:
+                    async with self.sm() as s, s.begin():
+                        now = (await s.execute(select(func.clock_timestamp()))).scalar_one()
+                        await repo.beat(s, self.tenant_id, self.assessment_id, now=now)
+                except Exception as e:  # a missed beat must not end the job
+                    log.warning(
+                        "assessment %s heartbeat failed: %s", self.assessment_id, type(e).__name__
+                    )
+
+        task = asyncio.create_task(loop())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     async def pages(
         self, url: str, max_pages: int, crawl: Crawl, *, use_cache: bool, store_cache: bool
@@ -142,18 +169,19 @@ async def run_assessment(
     cached = False
     error_code: str | None = None
     try:
-        await run.status("crawling")
-        pages, features, cached = await run.pages(
-            row.url, settings.max_pages, crawl, use_cache=use_cache, store_cache=store_cache
-        )
-        if pages:
-            await run.status("analysing")
-            profile = await steps.profile_company(ctx, pages, features, visitor, language)
-            if profile.sufficient:
-                await run.status("writing")
-                report = await steps.write_report(
-                    ctx, profile, pages, features, visitor, settings, language
-                )
+        async with run.heartbeat():
+            await run.status("crawling")
+            pages, features, cached = await run.pages(
+                row.url, settings.max_pages, crawl, use_cache=use_cache, store_cache=store_cache
+            )
+            if pages:
+                await run.status("analysing")
+                profile = await steps.profile_company(ctx, pages, features, visitor, language)
+                if profile.sufficient:
+                    await run.status("writing")
+                    report = await steps.write_report(
+                        ctx, profile, pages, features, visitor, settings, language
+                    )
     except _Failed as e:
         error_code = e.error_code
     except BudgetExceeded:

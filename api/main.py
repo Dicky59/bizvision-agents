@@ -1,4 +1,6 @@
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
@@ -9,12 +11,26 @@ from api.routers import admin, assistant, leads, widget
 from core.config import get_settings
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """The assessment job runner lives as long as the process; starting it recovers stale jobs."""
+    runner = app.state.deps.job_runner()
+    if runner is not None:
+        runner.start()
+    try:
+        yield
+    finally:
+        if runner is not None:
+            await runner.stop()
+
+
 def create_app(deps: ApiDeps | None = None) -> FastAPI:
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
     docs = settings.enable_docs
     app = FastAPI(
         title="bizvision-agents",
+        lifespan=lifespan,
         docs_url="/docs" if docs else None,
         redoc_url="/redoc" if docs else None,
         openapi_url="/openapi.json" if docs else None,

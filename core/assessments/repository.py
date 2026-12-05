@@ -5,11 +5,12 @@ Inputs and results can hold personal data: contents are never logged.
 """
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import delete, exists, func, or_, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.assessments import crawl_cache
@@ -17,6 +18,8 @@ from core.db.models import Assessment, AssessmentCrawl, Lead, UsageEvent
 
 Status = Literal["pending", "crawling", "analysing", "writing", "ready", "insufficient", "failed"]
 FINISHED: frozenset[Status] = frozenset({"ready", "insufficient", "failed"})
+IN_PROGRESS: tuple[Status, ...] = ("crawling", "analysing", "writing")
+MAX_ATTEMPTS = 2  # the first run and one retry
 
 
 async def create_assessment(
@@ -33,8 +36,11 @@ async def create_assessment(
     token_hash: str,
     expires_at: datetime,
     visitor_has: Sequence[str] = (),
+    run_by_caller: bool = False,
 ) -> Assessment:
-    """The caller picks the id, because the tokens are derived from it."""
+    """The caller picks the id, because the tokens are derived from it. A new row is `pending`,
+    for the job runner. With `run_by_caller` (CLI, evals) it starts as taken and without a retry
+    left, so the runner never runs it: if its process dies, it ends as failed."""
     assessment = Assessment(
         id=assessment_id,
         tenant_id=tenant_id,
@@ -48,6 +54,10 @@ async def create_assessment(
         token_hash=token_hash,
         expires_at=expires_at,
     )
+    if run_by_caller:
+        assessment.status = "crawling"
+        assessment.attempts = MAX_ATTEMPTS
+        assessment.heartbeat_at = func.clock_timestamp()
     session.add(assessment)
     await session.flush()
     return assessment
@@ -109,6 +119,105 @@ async def set_status(
         )
     )
     return (await session.execute(stmt)).rowcount > 0  # type: ignore[attr-defined]
+
+
+async def claim_next(
+    session: AsyncSession, tenant_id: uuid.UUID, *, now: datetime
+) -> uuid.UUID | None:
+    """Take the oldest pending assessment and count the attempt. Other claimers skip the locked
+    row, so only one gets it. Takes effect when the caller commits."""
+    stmt = (
+        select(Assessment)
+        .where(
+            Assessment.tenant_id == tenant_id,
+            Assessment.status == "pending",
+            Assessment.expires_at > now,
+        )
+        .order_by(Assessment.created_at, Assessment.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    row = (await session.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        return None
+    row.status, row.heartbeat_at, row.attempts = "crawling", now, row.attempts + 1
+    await session.flush()
+    return row.id
+
+
+async def beat(
+    session: AsyncSession, tenant_id: uuid.UUID, assessment_id: uuid.UUID, *, now: datetime
+) -> bool:
+    """Say that the job is alive. A finished or waiting assessment is left alone."""
+    stmt = (
+        update(Assessment)
+        .where(
+            Assessment.tenant_id == tenant_id,
+            Assessment.id == assessment_id,
+            Assessment.status.in_(IN_PROGRESS),
+        )
+        .values(heartbeat_at=now)
+    )
+    return (await session.execute(stmt)).rowcount > 0  # type: ignore[attr-defined]
+
+
+@dataclass(frozen=True)
+class Recovered:
+    requeued: list[uuid.UUID]
+    failed: list[uuid.UUID]
+
+
+async def recover_stale(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    *,
+    now: datetime,
+    stale_before: datetime,
+    running: Collection[uuid.UUID] = (),
+) -> Recovered:
+    """Jobs in progress whose heartbeat stopped: back to `pending` if an attempt is left, else
+    `failed` ("interrupted"). `running` are the caller's own live jobs, never touched."""
+    stale = (
+        Assessment.tenant_id == tenant_id,
+        Assessment.status.in_(IN_PROGRESS),
+        func.coalesce(Assessment.heartbeat_at, Assessment.created_at) < stale_before,
+        Assessment.id.not_in(running),
+    )
+    requeued = await session.execute(
+        update(Assessment)
+        .where(*stale, Assessment.attempts < MAX_ATTEMPTS)
+        .values(status="pending", heartbeat_at=None)
+        .returning(Assessment.id)
+    )
+    failed = await session.execute(
+        update(Assessment)
+        .where(*stale, Assessment.attempts >= MAX_ATTEMPTS)
+        .values(status="failed", error_code="interrupted", completed_at=now)
+        .returning(Assessment.id)
+    )
+    return Recovered(list(requeued.scalars()), list(failed.scalars()))
+
+
+async def fail_pending(session: AsyncSession, tenant_id: uuid.UUID, *, now: datetime) -> int:
+    """For a tenant whose assessment is off or whose account is paused: nothing will run these."""
+    stmt = (
+        update(Assessment)
+        .where(Assessment.tenant_id == tenant_id, Assessment.status == "pending")
+        .values(status="failed", error_code="unavailable", completed_at=now)
+    )
+    return (await session.execute(stmt)).rowcount  # type: ignore[attr-defined]
+
+
+async def count_unfinished(session: AsyncSession, tenant_id: uuid.UUID, *, now: datetime) -> int:
+    """Assessments still to be run or being run. An expired pending one never will be."""
+    stmt = select(func.count()).where(
+        Assessment.tenant_id == tenant_id,
+        or_(
+            Assessment.status.in_(IN_PROGRESS),
+            and_(Assessment.status == "pending", Assessment.expires_at > now),
+        ),
+    )
+    return (await session.execute(stmt)).scalar_one()
 
 
 async def save_result(

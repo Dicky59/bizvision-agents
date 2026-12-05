@@ -13,6 +13,7 @@ import httpx
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from agents.assessment.jobs import InProcessRunner, JobRunner
 from agents.assistant.factory import make_chat_service
 from agents.assistant.service import ChatService
 from api.errors import ApiError, forbidden
@@ -22,7 +23,8 @@ from core.db.session import get_sessionmaker
 from core.embeddings.client import EmbeddingClient
 from core.embeddings.openai_provider import OpenAIEmbeddingProvider
 from core.ingest.crawler import DEFAULT_DELAY, make_client
-from core.ingest.safety import Resolver, system_resolver
+from core.ingest.safety import VISITOR_PORTS, Resolver, system_resolver
+from core.ingest.site_crawl import SiteCrawl, crawl_site
 from core.llm.anthropic_provider import AnthropicProvider
 from core.llm.budget import BudgetGuard
 from core.llm.client import LLMClient
@@ -38,6 +40,7 @@ DEFAULT_WIDGET_DIST = Path(__file__).resolve().parent.parent / "widget" / "dist"
 _chat_service: ChatService | None = None
 _embedder: EmbeddingClient | None = None
 _sender: EmailSender | None = None
+_job_runner: JobRunner | None = None
 
 
 def default_embedder() -> EmbeddingClient:
@@ -74,6 +77,26 @@ def default_sender() -> EmailSender:
     return _sender
 
 
+async def _visitor_crawl(url: str, max_pages: int) -> SiteCrawl:
+    # typed by a stranger: ports 80/443 only, on top of the address pinning
+    async with make_client(allowed_ports=VISITOR_PORTS) as client:
+        return await crawl_site(url, client, max_pages=max_pages)
+
+
+def default_job_runner() -> JobRunner | None:
+    """One per process. None without an Anthropic key: its jobs could only fail."""
+    global _job_runner
+    if _job_runner is None:
+        s = get_settings()
+        if not s.anthropic_api_key:
+            log.warning("assessment jobs are off: ANTHROPIC_API_KEY not set")
+            return None
+        sm = get_sessionmaker()
+        llm = LLMClient(AnthropicProvider(s.anthropic_api_key), sm, BudgetGuard(sm), s.eur_per_usd)
+        _job_runner = InProcessRunner(sm, lambda: llm, _visitor_crawl)
+    return _job_runner
+
+
 def _proxy_count() -> int:
     return get_settings().trusted_proxy_count
 
@@ -87,6 +110,7 @@ class ApiDeps:
     sessionmaker: Callable[[], SessionMaker] = get_sessionmaker
     chat_service: Callable[[], ChatService] = default_chat_service
     sender: Callable[[], EmailSender] = default_sender
+    job_runner: Callable[[], JobRunner | None] = default_job_runner
     limiter: RateLimiter = field(default_factory=InMemoryLimiter)
     trusted_proxy_count: Callable[[], int] = _proxy_count
     notify_backoff: tuple[float, ...] = (1.0, 4.0)  # delays between email send attempts

@@ -520,6 +520,11 @@ The detector and the profile step miss things a company has. Asking is cheaper t
 - **Daily cap:** failed jobs count (they cost money).
 - **Tokens:** HMAC-derived (spec §4). A token works only while its assessment exists and has not expired. Links carry it in the URL fragment, requests in a header, never in a path or query.
 
+- **Job runner** (A4.2, `agents/assessment/jobs.py`): in the API process, the database is the queue (`FOR UPDATE SKIP LOCKED`), a heartbeat every 20 s, dead after 120 s, one retry, then `failed` (`interrupted`). It polls only while work is unfinished and otherwise waits to be woken, so an idle server lets Neon sleep (ADR-001).
+- **CLI and eval runs** create their row as already taken with no retry left, so the runner never runs it a second time.
+
 ### Consequences
 - A concern that only a dropped chat suggestion covered may go unnamed in `pain_point_note`; the prompt is meant to prevent the suggestion.
 - The behaviour with ticked items has not been through the A3 evals.
+- A deploy during a job costs that job one attempt; a second interruption fails it.
+- The runner is off without `ANTHROPIC_API_KEY`. `ASSESSMENT_TOKEN_SECRET` (at least 32 characters) is needed from A4.3, also on the server before A6.

@@ -305,6 +305,7 @@ def run_cmd(
                 company_size=size,
                 pain_point=pain,
                 visitor_has=list(dict.fromkeys(has or [])),
+                run_by_caller=True,
                 # nobody gets a link to a CLI run: a hash of nothing anyone holds
                 token_hash=hashlib.sha256(secrets.token_bytes(32)).hexdigest(),
                 expires_at=now + _LOCKED_RETENTION,
