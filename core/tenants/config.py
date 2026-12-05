@@ -122,6 +122,8 @@ class AssessmentConfig(_Strict):
     report_url: dict[Lang, str] = {}
     unsubscribe_url: dict[Lang, str] = {}
     email_signature: EmailSignature | None = None
+    # the From name of mail to visitors; empty: the platform's (EMAIL_FROM)
+    sender_name: str = Field(default="", max_length=100)
 
     _languages = field_validator("audit_url")(_both_languages)
 

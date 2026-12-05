@@ -6,9 +6,7 @@ Email: {{ lead.email }}
 Website: {{ lead.url }}
 Industry: {{ lead.industry }}
 Company size: {{ lead.company_size }}
-{% if lead.visitor_has %}
-The site already has: {{ lead.visitor_has | join(", ") }}
-{% endif %}
+The site already has: {{ lead.visitor_has | join(", ") or "none ticked" }}
 {% if lead.pain_point %}
 
 What takes the most time:

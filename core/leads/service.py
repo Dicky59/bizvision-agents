@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from core.assessments import repository as assessment_repo
 from core.assessments import tokens
 from core.assessments.emails import link
+from core.assessments.form import industry_label, size_label, visitor_has_labels
 from core.config import get_settings
 from core.db.models import Lead
 from core.leads import repository as repo
@@ -55,10 +56,10 @@ async def _assessment_message(
         consent_at=lead.consent_at,
         privacy_notice_version=lead.privacy_notice_version,
         url=row.url if row else None,
-        industry=row.industry if row else None,
-        company_size=row.company_size if row else None,
+        industry=industry_label(row.industry, language) if row else None,
+        company_size=size_label(row.company_size) if row else None,
         pain_point=row.pain_point if row else None,
-        visitor_has=tuple(row.visitor_has or ()) if row else (),
+        visitor_has=visitor_has_labels(row.visitor_has or [], language) if row else (),
         reminder_consent=bool(row and row.reminder_consent_at),
         report_link=report_link,
     )

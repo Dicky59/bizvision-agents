@@ -6,9 +6,7 @@ Sähköposti: {{ lead.email }}
 Verkkosivu: {{ lead.url }}
 Toimiala: {{ lead.industry }}
 Henkilöstö: {{ lead.company_size }}
-{% if lead.visitor_has %}
-Sivustolla on jo: {{ lead.visitor_has | join(", ") }}
-{% endif %}
+Sivustolla on jo: {{ lead.visitor_has | join(", ") or "ei valittu" }}
 {% if lead.pain_point %}
 
 Mikä vie eniten aikaa:

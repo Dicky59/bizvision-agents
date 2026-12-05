@@ -117,6 +117,7 @@ dependencies = [
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "trafilatura" },
     { name = "typer" },
+    { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -152,6 +153,7 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"] },
     { name = "trafilatura", specifier = ">=2.3.1" },
     { name = "typer" },
+    { name = "tzdata", specifier = ">=2026.6" },
     { name = "uvicorn", extras = ["standard"] },
 ]
 

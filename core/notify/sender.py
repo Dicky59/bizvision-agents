@@ -7,6 +7,7 @@ codes are logged, never addresses, subjects or response bodies.
 
 import logging
 from dataclasses import dataclass
+from email.utils import parseaddr
 from typing import Protocol
 
 import httpx
@@ -25,6 +26,8 @@ class EmailMessage:
     reply_to: str | None = None
     # Resend sends a message with the same key and body once within 24 h
     idempotency_key: str | None = None
+    # shown instead of EMAIL_FROM's own name; the address stays
+    from_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -53,11 +56,18 @@ class ResendSender:
         self._from = email_from
         self._client = http_client or httpx.AsyncClient(timeout=15.0)
 
+    def _sender(self, name: str | None) -> str:
+        if not name:
+            return self._from
+        address = parseaddr(self._from)[1]
+        quoted = " ".join(name.split()).replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{quoted}" <{address}>'
+
     async def send(self, message: EmailMessage) -> SendResult:
         # Header values must be single-line (visitor-controlled text can end up in the subject).
         subject = " ".join(message.subject.split())
         payload: dict[str, object] = {
-            "from": self._from,
+            "from": self._sender(message.from_name),
             "to": [message.to],
             "subject": subject,
             "text": message.text,

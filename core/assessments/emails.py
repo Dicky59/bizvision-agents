@@ -80,6 +80,7 @@ async def send_report_email(
             signature=settings.email_signature,
             reply_to=str(cfg.handoff.email),
             idempotency_key=f"report/{assessment_id}",
+            from_name=settings.sender_name,
         )
 
     result = SendResult(ok=False)

@@ -68,6 +68,7 @@ assessment:
   unsubscribe_url:
     fi: https://www.bizvision.fi/kartoitus/lopeta
     en: https://www.bizvision.fi/en/assessment/unsubscribe
+  sender_name: "Pekka Laine, BizVision"
   email_signature: { name: Pekka Laine, company: BizVision Oy, city: Helsinki }
   audit_url:
     fi: https://www.bizvision.fi/ai-audit

@@ -6,11 +6,13 @@ the form, as anyone can type any address. The notification goes to the tenant's 
 
 from dataclasses import dataclass
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from core.notify.leads import _env, reply_to_address
 from core.notify.sender import EmailMessage
 from core.tenants.config import EmailSignature, Lang
 
+_HELSINKI = ZoneInfo("Europe/Helsinki")
 _EN_MONTHS = (
     "January February March April May June July August September October November December"
 ).split()
@@ -20,6 +22,12 @@ def _day(when: datetime, language: Lang) -> str:
     if language == "fi":
         return f"{when.day}.{when.month}.{when.year}"
     return f"{when.day} {_EN_MONTHS[when.month - 1]} {when.year}"
+
+
+def _time(when: datetime, language: Lang) -> str:
+    local = when.astimezone(_HELSINKI)
+    zone = "Suomen aikaa" if language == "fi" else "Finnish time"
+    return f"{_day(local, language)} {local:%H:%M} ({zone})"
 
 
 def _render(name: str, language: Lang, ctx: dict[str, object]) -> tuple[str, str]:
@@ -39,6 +47,7 @@ def render_report_email(
     signature: EmailSignature,
     reply_to: str,
     idempotency_key: str,
+    from_name: str = "",
 ) -> EmailMessage:
     ctx: dict[str, object] = {
         "link": link,
@@ -47,7 +56,12 @@ def render_report_email(
     }
     subject, text = _render("assessment_report", language, ctx)
     return EmailMessage(
-        to=to, subject=subject, text=text, reply_to=reply_to, idempotency_key=idempotency_key
+        to=to,
+        subject=subject,
+        text=text,
+        reply_to=reply_to,
+        idempotency_key=idempotency_key,
+        from_name=from_name or None,
     )
 
 
@@ -73,7 +87,7 @@ class AssessmentLead:
 def render_assessment_lead(lead: AssessmentLead, *, idempotency_key: str) -> EmailMessage:
     ctx: dict[str, object] = {
         "lead": lead,
-        "consent": lead.consent_at.strftime("%Y-%m-%d %H:%M UTC"),
+        "consent": _time(lead.consent_at, lead.language),
     }
     subject, text = _render("new_assessment_lead", lead.language, ctx)
     return EmailMessage(

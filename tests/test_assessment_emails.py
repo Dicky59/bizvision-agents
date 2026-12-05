@@ -1,6 +1,7 @@
 """The report email and the assessment's lead notification."""
 
 import asyncio
+import json
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -187,7 +188,16 @@ async def test_the_lead_notification_has_the_form_and_the_view_link(
     [mail] = outbox.messages
     assert mail.to == "a@t.fi" and mail.reply_to == "testi@example.com"
     assert mail.subject == "Uusi yhteydenotto kartoituksesta: NIMI Henkilö"
-    for part in ("LOMAKETEKSTI", "https://sivu.test/", "Muistutusviesti sallittu: kyllä"):
+    assert mail.from_name is None  # the platform's own name
+    for part in (
+        "LOMAKETEKSTI",
+        "https://sivu.test/",
+        "Toimiala: Muu",
+        "Henkilöstö: 1–4",
+        "Sivustolla on jo: ei valittu",
+        "(Suomen aikaa)",
+        "Muistutusviesti sallittu: kyllä",
+    ):
         assert part in mail.text, part
     assert "https://a.test/r#" + tokens.derive(SECRET, aid, "view") in mail.text
     assert tokens.derive(SECRET, aid, "email") not in mail.text
@@ -259,3 +269,24 @@ def test_mail_settings_are_required_only_while_enabled() -> None:
             block | {"report_url": {"fi": "https://a.test/#x", "en": "https://a.test/"}}
         )
     assert isinstance(config(), TenantConfig)
+
+
+async def test_visitor_mail_carries_the_tenants_sender_name_at_the_same_address(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    aid = await unlocked(sessionmaker, tenant_id)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"id": "x"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    sender = ResendSender("key", "BizVision AI <ai@notify.test>", client)
+    cfg = config(sender_name="Maija Esimerkki, Testi")
+    await emails.send_report_email(sessionmaker, sender, tenant_id, cfg, aid)
+    await notify_pending(sessionmaker, sender, tenant_id, cfg)
+    assert [json.loads(r.content)["from"] for r in seen] == [
+        '"Maija Esimerkki, Testi" <ai@notify.test>',
+        "BizVision AI <ai@notify.test>",
+    ]
