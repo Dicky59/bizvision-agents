@@ -230,7 +230,11 @@ Scoring per report:
 1. **Names check.** The latest run on the company's own site named a person, which the prompt forbids and no code catches. Proposed: a check in code, not more prompt text. Not decided, not built.
 2. **Early backend deploy: plan to be made.** Nothing decided yet. Known needs: `ASSESSMENT_TOKEN_SECRET` in the server `.env`, migrations 0008 and 0009 (on a Neon branch first, ADR-001), and checking `scripts/deploy.sh` with the worker. Never tried: that script on a server, stopping the worker container during a job, and API-to-worker calls over the compose network. Until A5 nobody is notified of an unlock.
 3. **A5 plan: to be made** (scope in §11, scheduling question in §12).
-4. **Final 3-site check before A6.** Which sites and what passes: to be agreed with the owner.
+4. **Final 3-site check before A6** (settled by the owner, 2026-12-05):
+   - Three new sites the owner picks before A6, unseen by any tuning: independent SMEs in industries we cover, one of them with a product catalogue (tests the catalogue rule).
+   - Run blind (`--blind`). The owner rates the reports before anyone else.
+   - **Pass:** at least 2 of 3 good, 0 `invented_fact`, and no person names in any report.
+   - A new failure class means: fix it and rerun on three other new sites.
 5. **Form question on the website (A6):** the optional multi-select (chat, online booking, client portal, newsletter) with locale strings and a privacy-notice check. Backend is done.
 6. **Honeypot `fax` (A6):** the site form must include it, hidden.
 7. **Product catalogue as chat grounding** (ADR-013): the rule is in the prompt and the judge, never tried against model runs.
