@@ -239,7 +239,7 @@ Scoring per report:
 
 ### Open items
 1. **Names check: built** (2026-12-05, `agents/assessment/names.py`, ADR-014). Not yet seen in a real run. It misses names that are not on the given-name list, in no `first.last@` address and next to no job title.
-2. **Early backend deploy: planned, not run** (`docs/runbook-a4-deploy.md`; `tenants/bizvision.yaml` now has the assessment disabled). Known needs: `ASSESSMENT_TOKEN_SECRET` in the server `.env`, migrations 0008 and 0009 (on a Neon branch first, ADR-001), and checking `scripts/deploy.sh` with the worker. Never tried: that script on a server, stopping the worker container during a job, and API-to-worker calls over the compose network. Until A5 nobody is notified of an unlock.
+2. **Early backend deploy: done** (2026-12-06, `docs/runbook-a4-deploy.md`, commit `0e3fc5d`). The worker split, graceful shutdown (6b), stale-job recovery (6c) and API-to-worker calls all behaved as designed; details and the Neon password incident (rotated) are in the runbook. The assessment stays disabled for `bizvision`; migrations are at 0010 in production. The deploy-while-busy check is still open (runbook step 9, at the next deploy).
 3. **A5:** plan approved 2026-12-05 (ADR-015). A5.1 and A5.2 done. The site pages `/kartoitus/raportti`, `/kartoitus/lopeta` and their English pages are A6.
 4. **Final 3-site check before A6** (settled by the owner, 2026-12-05):
    - Three new sites the owner picks before A6, unseen by any tuning: independent SMEs in industries we cover, one of them with a product catalogue (tests the catalogue rule).
@@ -252,6 +252,9 @@ Scoring per report:
 8. **A chat suggestion judged unfounded** on a health-sector tuning case in the 2026-12-05 rerun (price list and FAQ pages, no stated concern). Look at whether the report prompt or the judge is wrong. One run.
 9. Also seen in that rerun: more unsupported frequency words ("usein") on one property-management case (4 warnings, 1 before). One run, cause unknown.
 10. The behaviour with ticked `visitor_has` items has had no eval run beyond one manual run.
+11. **Killed job and cost** (answered 2026-12-06 from the code): finished calls are recorded, a call in flight at the kill is billed but not recorded. Under-count only.
+12. **Widget `npm audit`** (2026-12-06): 2 findings, dev dependencies only (`eslint`, `typescript-eslint`, `lighthouse`), none in `widget.js`. `npm audit fix` is optional.
+13. **Runbook step 1** could be a script that prompts for the Neon string itself (owner's suggestion after the password incident). Not built.
 
 ### Rules that keep applying
 - **The repository is public.** Before any push, scan all unpushed commits (diffs and messages) for eval company names and domains. Vendor names are fine. Push only after the owner confirms.

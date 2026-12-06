@@ -27,6 +27,42 @@ cd /srv/bizvision-agents
 C='docker compose -f docker-compose.prod.yml'
 ```
 
+## Result of the run (2026-12-06)
+
+Run by the owner, deploying `0e3fc5d`. Everything was as described:
+
+- Step 1: Neon branch 0005 -> 0010 -> 0005 -> 0010, no errors.
+- Step 3: no gap in the watch loop; `caddy` was recreated too. Step 4: two `ExecStart` lines, three
+  timers, both send steps report 0. Step 5: containers healthy, alembic 0010, worker URL set,
+  `bizvision` 403, chat works.
+- 6a ready in 37 s, attempts 1. 6b: the worker recreate took 17 s, the job was ready with
+  attempts 1. 6c: the stale job was queued again and ended ready with attempts 2. 6d: 0 tokens,
+  0 site mentions in the logs.
+- Step 7: `deploytest` deleted, nine-table check all 0. Usage before the delete: EUR 0.28, 3 calls
+  per step.
+
+**Incident:** the owner typed the Neon `neondb_owner` password on a command line and pasted it into
+a chat. It was rotated in Neon, `DATABASE_URL` and `DATABASE_URL_DIRECT` were updated on the
+server, the API was force-recreated, chat and backup work with the new password, and the old
+`migration-test` branch was deleted. Lesson: step 1 relies on the owner not pasting the string
+anywhere but the `read -rs` prompt.
+**Open (suggestion from the owner):** make step 1 harder to get wrong, for example a small script
+that prompts for the string itself and runs the whole sequence. Not built.
+
+**Open questions from this run, answered by reading the code (not tested on a server):**
+
+1. *Cost of a killed job.* `core/llm` writes the `usage_events` row in its own short session right
+   after each call returns (`record_usage`), so every call that finished before the kill is
+   recorded and a retry adds its own rows. A call that is **in flight** at the kill is billed by
+   Anthropic but never recorded, because the row is written after the reply. In 6c the kill came
+   during the crawl, so nothing was lost. The cost is a small under-count in `bv usage` after a
+   kill, never an over-count.
+2. *`npm audit` in `widget/`: 2 findings (1 critical `cross-spawn`, 1 low `minimatch`).* Both come
+   in only through `eslint`, `typescript-eslint` and `lighthouse`, which are dev dependencies; the
+   widget has no runtime dependencies, `npm audit --omit=dev` reports 0, and neither name occurs
+   in `dist/widget.js`. They are build-time only and do not reach the widget. The advisories are
+   about spawning processes on Windows. `npm audit fix` is available; it is not run here.
+
 ## 0. Before you start
 
 **Server:**
