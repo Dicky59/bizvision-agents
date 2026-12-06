@@ -38,7 +38,7 @@ Title: "Tekoälyautomaation mahdollisuudet — {Company}" / "AI automation oppor
    - how AI could handle it in practice (concrete, no hype)
    - estimated time saving as an **hours range per week** (e.g. "3–6 h/week"), labelled as an estimate; no euro amounts
    - matching BizVision package: AI customer-service assistant, email agent, reporting automation, or custom
-   - evidence: which page(s) of their site the reasoning draws on (URLs)
+   - evidence: the pages of their site the reasoning draws on are kept in the stored report (validation, admin, evals) but **not shown to the visitor** (ADR-016)
 3. **Where to start** — one recommendation: best ratio of benefit to ease.
 4. **Next step** — book the free audit (link to the audit page / Cal.com).
 5. **Honest note** — the assessment is based only on the public website; the audit reviews the real processes.
@@ -103,7 +103,7 @@ agents/assessment/  (pipeline, prompts, schemas)
 
 Model: **Sonnet (`claude-sonnet-5-5`) for both steps** (decided 2026-11-30; no model comparison in A3). Structured output uses `output_config.format` (ADR-012), not forced tool use. All calls go through `core/llm` (tenant and assessment budgets + usage per tenant and per assessment, operation names `assessment_profile`, `assessment_opportunities`).
 
-Prompts in `agents/assessment/prompts/` (rule 4). Crawled content is untrusted data (rule 5): delimit it, neutralise the delimiter tags inside it (ADR-005), instruct the model to ignore instructions in it, and add injection cases to the evals. Report text is rendered as plain text, and model-written URLs are not shown: the only links are validated evidence URLs and configured ones.
+Prompts in `agents/assessment/prompts/` (rule 4). Crawled content is untrusted data (rule 5): delimit it, neutralise the delimiter tags inside it (ADR-005), instruct the model to ignore instructions in it, and add injection cases to the evals. Report text is rendered as plain text, and no model-written address is shown, with or without a scheme (`plain_text`). The API returns no evidence URLs to visitors (`VisitorPreview`, `VisitorReport`, ADR-016): the only links a visitor gets are the configured ones.
 
 ## 6. Data model (new migration)
 
@@ -256,7 +256,7 @@ Scoring per report:
 11. **Killed job and cost** (answered 2026-12-06 from the code): finished calls are recorded, a call in flight at the kill is billed but not recorded. Under-count only.
 12. **Widget `npm audit`** (2026-12-06): 2 findings, dev dependencies only (`eslint`, `typescript-eslint`, `lighthouse`), none in `widget.js`. `npm audit fix` is optional.
 13. **Runbook step 1** could be a script that prompts for the Neon string itself (owner's suggestion after the password incident). Not built.
-14. **Evidence URLs and person names (open, decide before A6).** `Opportunity.evidence_urls` is returned to the visitor by the API: in the preview (first opportunity, before unlock) and in the full report, and the spec (§3) says the report page shows them. The email carries only a link. The names check (`names.py`) does not look at URLs, and one final-check report had evidence URLs of the form `/<experts>/<first-last>`, so a person's name can reach a visitor through a URL even when the text is clean.
+14. ~~**Evidence URLs and person names.**~~ Closed 2026-12-06 (ADR-016): visitors get no evidence URLs, so a name in a page address cannot reach them; model-written addresses without a scheme are stripped too. The stored report and the admin listing keep the URLs.
 
 ### Rules that keep applying
 - **The repository is public.** Before any push, scan all unpushed commits (diffs and messages) for eval company names and domains. Vendor names are fine. Push only after the owner confirms.

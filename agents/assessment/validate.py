@@ -30,7 +30,10 @@ MAX_COMPANY_NAME_CHARS = 120
 _MIN_QUOTE_CHARS = 6  # letters and digits
 
 EUROS = re.compile(r"€|\beur(?:o|oa|on|oja|ojen|os)?\b", re.IGNORECASE)
-_URL = re.compile(r"\(?\b(?:https?://|www\.)[^\s)]+\)?", re.IGNORECASE)
+# a link with a scheme or "www.", or an address with a path ("firma.fi/asiantuntijat/x")
+_URL = re.compile(
+    r"\(?\b(?:https?://|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,24}/)[^\s)]*\)?", re.IGNORECASE
+)
 # before a capital only, so that "n. 500 euroa" stays one sentence
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-ZÅÄÖ])")
 _AMOUNT = re.compile(

@@ -166,6 +166,28 @@ def test_model_written_links_are_removed() -> None:
     assert r.opportunities[0].how_ai_helps == "Katso ja heti."
 
 
+def test_addresses_without_a_scheme_are_removed_too() -> None:
+    """A site address with a path can carry a person's name (/asiantuntijat/etunimi-sukunimi)."""
+    text = "Katso firma.test/asiantuntijat/maija-meikalainen ja (www.firma.test/x) heti."
+    r = report(
+        [opportunity(1, how_ai_helps=text), opportunity(2), opportunity(3)],
+        profile=profile_json(summary=text),
+    )
+    assert r is not None
+    prose = r.model_dump_json(exclude={"opportunities": {"__all__": {"evidence_urls"}}})
+    assert "meikalainen" not in prose and "firma.test" not in prose
+    assert r.opportunities[0].how_ai_helps == "Katso ja heti."
+
+
+def test_a_time_range_or_a_slash_is_not_taken_for_an_address() -> None:
+    kept = (
+        "Noin 3.5 h/vko, esim.sähköposti/chat ja ja/tai puhelin. Auki 24/7, jne./yms., "
+        "Microsoft 365/Teams, 3 kk/v, klo 8.00/16.00, B2B/B2C, 1.1./31.12. asti."
+    )
+    r = report([opportunity(1, how_ai_helps=kept), opportunity(2), opportunity(3)])
+    assert r is not None and r.opportunities[0].how_ai_helps == kept
+
+
 def capability(quote: str, url: str = f"{BASE}/palvelut") -> dict:
     return {
         "what": "x",

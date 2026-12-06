@@ -23,7 +23,11 @@ from agents.assessment.industries import (
     MAX_PAIN_POINT_CHARS,
     VISITOR_HAS,
 )
-from agents.assessment.schemas import NotEnoughInformation, Preview, Report
+from agents.assessment.schemas import (
+    NotEnoughInformation,
+    VisitorPreview,
+    VisitorReport,
+)
 from api.deps import Deps, PublicTenant, Session, ip_of
 from api.errors import ApiError, forbidden
 from api.ratelimit import enforce
@@ -114,8 +118,8 @@ class AssessmentView(BaseModel):
     language: str
     error_code: str | None = None
     unlocked: bool = False
-    preview: Preview | None = None  # a ready report, before unlock
-    report: Report | None = None  # only after unlock
+    preview: VisitorPreview | None = None  # a ready report, before unlock
+    report: VisitorReport | None = None  # only after unlock
     insufficient: NotEnoughInformation | None = None
 
 
@@ -133,9 +137,9 @@ def _view(row: Assessment) -> AssessmentView:
         view.insufficient = NotEnoughInformation.model_validate(row.result)
     elif row.status == "ready" and row.result is not None:
         if unlocked:
-            view.report = Report.model_validate(row.result)
+            view.report = VisitorReport.model_validate(row.result)
         elif row.preview is not None:
-            view.preview = Preview.model_validate(row.preview)
+            view.preview = VisitorPreview.model_validate(row.preview)
     return view
 
 

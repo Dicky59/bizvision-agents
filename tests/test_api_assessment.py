@@ -162,6 +162,32 @@ async def test_create_status_unlock_and_gating(sessionmaker: SM) -> None:
         assert row.email_link_opened_at is not None
 
 
+async def test_visitor_never_gets_the_pages_the_report_drew_on(sessionmaker: SM) -> None:
+    """ADR-016: the addresses stay in the stored report; neither preview nor report carries one."""
+    async with tenant(sessionmaker) as t, client_for(deps(sessionmaker)) as c:
+        made = (await create(c, t)).json()
+        aid, token = made["assessment_id"], made["token"]
+        await finish(sessionmaker, t.id, aid)
+        stored, _ = stored_report()
+        evidence = {u for o in stored["opportunities"] for u in o["evidence_urls"]}
+        assert evidence  # the test is empty otherwise
+        [row] = await rows(sessionmaker, t.id)
+        assert row.result is not None and row.preview is not None
+        assert evidence <= set(str(row.result).replace("'", '"').split('"'))  # kept, internal
+        assert "evidence_urls" in row.preview["first_opportunity"]
+
+        one = f"/v1/assessment/{t.slug}/{aid}"
+        before = await c.get(one, headers=with_token(token))
+        after = await c.post(f"{one}/unlock", json=PERSON, headers=with_token(token))
+        assert before.json()["preview"] and after.json()["report"]
+        for answer in (before, after):
+            assert "evidence" not in answer.text
+            assert "firma.test" not in answer.text  # the assessed site's domain
+            assert not any(u in answer.text for u in evidence)
+        # configured links still come through
+        assert after.json()["report"]["next_step"]["audit_url"] == "https://a.test/fi"
+
+
 @pytest.mark.parametrize("which", ["none", "wrong", "other assessment", "other tenant", "expired"])
 async def test_every_token_route_gives_one_answer_for_a_token_that_does_not_open(
     sessionmaker: SM, which: str

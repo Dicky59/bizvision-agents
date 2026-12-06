@@ -581,3 +581,19 @@ The detector and the profile step miss things a company has. Asking is cheaper t
 ### Consequences
 - A send with an unknown outcome (timeout, 5xx) after all retries leaves no further attempt.
 - The suppression of an address lasts as long as an unsubscribed assessment is stored (at most the report retention). Report emails the person asks for later are still sent.
+
+## ADR-016 — Phase 2: no evidence URLs to visitors (2026-12-06)
+
+### Context
+The final 3-site check passed on the owner's marks, but one report's evidence URLs pointed to expert pages whose address holds a person's name (`/<experts>/<first-last>`). The API returned `Opportunity.evidence_urls` to visitors in the preview (before unlock) and in the report, and the names check does not look at addresses. Excluding person pages as evidence would be a guess at slugs: it fails on any path the list does not know, and it could leave an opportunity without the evidence the validator needs.
+
+### Decision (owner, 2026-12-06)
+- **Visitors get no page addresses.** `Opportunity` (stored) extends `VisitorOpportunity` with `evidence_urls`; the API validates the stored JSON as `VisitorPreview` / `VisitorReport`, which carry the visitor model, so the field is dropped on the way out. One place (`_view`), no per-field stripping.
+- **Stored JSON keeps the URLs** for the validator, the admin listing, the evals and the lead notification. They are internal.
+- **Model-written addresses** were already removed from every text field by `plain_text` (scheme or `www.`); it now also removes an address with a path and no scheme (`firma.fi/asiantuntijat/x`). A bare domain stays: it names no person.
+- Spec §3 and §4 no longer promise evidence links. The only links a visitor gets are the configured ones (audit booking and the like).
+
+### Consequences
+- The report page (A6) cannot show sources. A page title or a path-less source would carry the same name risk and is not planned.
+- The same person-name risk is not removed from the stored report: whoever reads the admin listing sees the URLs. The 90-day retention applies.
+- A test asserts that neither the preview nor the report JSON contains `evidence`, the assessed domain or any stored evidence URL, and that the configured audit link comes through.

@@ -73,7 +73,9 @@ class Opportunities(BaseModel):
 # ---------------------------------------------------------------- the report
 
 
-class Opportunity(BaseModel):
+class VisitorOpportunity(BaseModel):
+    """An opportunity as the visitor sees it: no page addresses (ADR-016)."""
+
     process_name: str
     why_time_consuming: str
     how_ai_helps: str
@@ -82,6 +84,11 @@ class Opportunity(BaseModel):
     package: PackageId
     package_name: str
     builds_on_existing: str
+
+
+class Opportunity(VisitorOpportunity):
+    """What is stored. The addresses are internal: validator, admin listing, evals."""
+
     evidence_urls: list[str]  # addresses of crawled pages, nothing the model made up
 
 
@@ -95,13 +102,13 @@ class NextStep(BaseModel):
     audit_url: str
 
 
-class Report(BaseModel):
+class _ReportBody[O: VisitorOpportunity](BaseModel):
     kind: Literal["report"] = "report"
     language: Lang
     title: str
     company_name: str
     company_summary: str
-    opportunities: list[Opportunity]
+    opportunities: list[O]
     # shown to the reader when something they named is not covered; '' otherwise
     pain_point_note: str = ""
     where_to_start: StartHere
@@ -109,13 +116,27 @@ class Report(BaseModel):
     honest_note: str
 
 
-class Preview(BaseModel):
-    """What a visitor sees before unlocking: never the full result."""
+class Report(_ReportBody[Opportunity]):
+    """The stored report."""
 
+
+class VisitorReport(_ReportBody[VisitorOpportunity]):
+    """What the API returns after unlock: the stored report without the page addresses."""
+
+
+class _PreviewBody[O: VisitorOpportunity](BaseModel):
     title: str
     company_summary: str
-    first_opportunity: Opportunity
+    first_opportunity: O
     other_titles: list[str]
+
+
+class Preview(_PreviewBody[Opportunity]):
+    """What is stored for a visitor before unlocking: never the full result."""
+
+
+class VisitorPreview(_PreviewBody[VisitorOpportunity]):
+    """What the API returns before unlock, without the page addresses."""
 
 
 class NotEnoughInformation(BaseModel):
