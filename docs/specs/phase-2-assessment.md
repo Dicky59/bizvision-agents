@@ -246,6 +246,7 @@ Scoring per report:
    - Run blind (`--blind`). The owner rates the reports before anyone else.
    - **Pass:** at least 2 of 3 good, 0 `invented_fact`, and no person names in any report.
    - A new failure class means: fix it and rerun on three other new sites.
+   - **Passed 2026-12-06 (label `final3`, blind, three holdout sites of about 1, 7 and 20 staff, one with a product catalogue).** Owner's marks: 3 of 3 good, `invented_fact` 0, `unsupported_claim` 1 (an assumed frequency in one title), no person names in the report text. Report cost about EUR 0.09 each. The judge's "not evaluated: 3 of 5 holdout" line is expected: this check had its own bar. Proofreading advisories: one false positive, one borderline, one fair but minor wording issue; no prompt change. Evidence URLs were not part of the name check: see item 14.
 5. **Form question on the website (A6):** the optional multi-select (chat, online booking, client portal, newsletter) with locale strings and a privacy-notice check. Backend is done.
 6. **Honeypot `fax` (A6):** the site form must include it, hidden.
 7. **Product catalogue as chat grounding** (ADR-013): the rule is in the prompt and the judge, never tried against model runs.
@@ -255,6 +256,7 @@ Scoring per report:
 11. **Killed job and cost** (answered 2026-12-06 from the code): finished calls are recorded, a call in flight at the kill is billed but not recorded. Under-count only.
 12. **Widget `npm audit`** (2026-12-06): 2 findings, dev dependencies only (`eslint`, `typescript-eslint`, `lighthouse`), none in `widget.js`. `npm audit fix` is optional.
 13. **Runbook step 1** could be a script that prompts for the Neon string itself (owner's suggestion after the password incident). Not built.
+14. **Evidence URLs and person names (open, decide before A6).** `Opportunity.evidence_urls` is returned to the visitor by the API: in the preview (first opportunity, before unlock) and in the full report, and the spec (§3) says the report page shows them. The email carries only a link. The names check (`names.py`) does not look at URLs, and one final-check report had evidence URLs of the form `/<experts>/<first-last>`, so a person's name can reach a visitor through a URL even when the text is clean.
 
 ### Rules that keep applying
 - **The repository is public.** Before any push, scan all unpushed commits (diffs and messages) for eval company names and domains. Vendor names are fine. Push only after the owner confirms.
