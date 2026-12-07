@@ -267,6 +267,37 @@ async def test_bad_input_stores_nothing(sessionmaker: SM, patch: dict[str, Any])
         assert await rows(sessionmaker, t.id) == []
 
 
+async def test_validation_errors_name_fields_and_echo_nothing(sessionmaker: SM) -> None:
+    async with tenant(sessionmaker) as t, client_for(deps(sessionmaker)) as c:
+        bad = await create(c, t, industry="SECRET-INDUSTRY", visitor_has=["chat", "x"])
+        assert bad.status_code == 422
+        assert bad.json() == {
+            "error": {"code": "invalid_request", "fields": ["industry", "visitor_has"]}
+        }
+        made = (await create(c, t)).json()
+        await finish(sessionmaker, t.id, made["assessment_id"])
+        url = f"/v1/assessment/{t.slug}/{made['assessment_id']}/unlock"
+        person = PERSON | {"email": "not-an-address-SECRET", "contact_consent": False}
+        unlock = await c.post(url, json=person, headers=with_token(made["token"]))
+        assert unlock.status_code == 422 and "SECRET" not in unlock.text
+        assert unlock.json()["error"]["fields"] == ["email", "contact_consent"]
+        broken = await c.post(
+            f"/v1/assessment/{t.slug}",
+            content=b"{not json",
+            headers=HEADERS | {"Content-Type": "application/json"},
+        )
+        assert broken.json() == {"error": {"code": "invalid_request", "fields": ["body"]}}
+        assert broken.headers["access-control-allow-origin"] == ORIGIN
+        not_an_id = await c.get(f"/v1/assessment/{t.slug}/nope", headers=with_token("x"))
+        assert not_an_id.json()["error"]["fields"] == ["assessment_id"]
+
+
+async def test_other_routes_keep_the_default_validation_answer(sessionmaker: SM) -> None:
+    async with api_tenant(sessionmaker) as t, client_for(deps(sessionmaker)) as c:
+        r = await c.post(f"/v1/assistant/{t.slug}/chat", json={}, headers=HEADERS)
+        assert r.status_code == 422 and "detail" in r.json()
+
+
 async def test_honeypot_looks_like_success_and_stores_nothing(sessionmaker: SM) -> None:
     runner = FakeRunner()
     async with tenant(sessionmaker) as t, client_for(deps(sessionmaker, runner)) as c:
