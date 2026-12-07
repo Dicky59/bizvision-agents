@@ -11,7 +11,7 @@
     "language": "fi",
     "message": "Sivustolla oli liian vähän tietoa yrityksen toiminnasta, joten emme laatineet raporttia arvailun varassa.",
     "next_step": {
-      "text": "Varaa maksuton auditointi, niin käydään asia läpi yhdessä.",
+      "text": "Varaa maksuton tekoälyauditointi, niin käydään asia läpi yhdessä.",
       "audit_url": "https://www.bizvision.fi/ai-audit"
     }
   }

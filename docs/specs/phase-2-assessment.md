@@ -238,7 +238,8 @@ Scoring per report:
 
 ### A6 (2026-12-07)
 - **API side done, local only** (not pushed, not deployed): see §11 A6 and ADR-017.
-- **Owner's review open:** the site wording in the contract (checkboxes, `visitor_has`, progress and error copy, bot pages). Changes come as one small wording commit.
+- **Site wording approved** by the owner (2026-12-07), in the contract.
+- **Before launch step 5 (linking the CTAs), a chat commit:** the chat side still says "ilmainen auditointi" / "the free audit" (`faq/bizvision.yaml`, the starter questions in `tenants/bizvision.yaml`, `evals/bizvision.yaml`, `widget/e2e/live.spec.ts`); the assessment pages say "maksuton tekoälyauditointi" / "the free AI audit". Align them (re-ingest the FAQ, rerun the chat evals).
 - **Next:** the site session implements `docs/a6-api-contract.md`; the owner resolves the privacy draft's TODOs and publishes; then the launch runbook. Bump `handoff.privacy_notice_version` to `"2026-12"` once the notice is live.
 
 ### State

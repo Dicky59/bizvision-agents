@@ -55,7 +55,7 @@ raportin tiimoilta. Jos annat erillisen luvan, lähetämme yhden muistutusviesti
 - Nimi, sähköpostiosoite ja yhteydenottotiedot (liidi): 365 päivää.
 - Sivuston julkisten sivujen teksti: 7 päivää.
 - Kustannustiedot säilytetään ilman henkilötietoja.
-- Poistamme vanhentuneet tiedot automaattisesti päivittäin. Voit pyytää tietojesi poistamista
+- Poistamme tiedot säilytysajan päätyttyä seuraavassa päivittäisessä ajossa. Voit pyytää tietojesi poistamista
   aiemmin osoitteesta info@bizvision.fi.
 
 **Sähköpostit.** Lähetämme sinulle enintään raporttilinkin ja, jos annoit luvan, yhden
@@ -131,7 +131,7 @@ consent, we send one reminder.
 - Your name, email address and contact details (lead): 365 days.
 - The text of the website's public pages: 7 days.
 - Cost data is kept without personal data.
-- Expired data is deleted automatically every day. You can ask us to delete your data
+- Data is deleted in the daily run after its retention period ends. You can ask us to delete your data
   earlier at info@bizvision.fi.
 
 **Emails.** We send you at most the report link and, if you consented, one reminder. The

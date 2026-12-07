@@ -218,9 +218,9 @@ Ids `1-4`, `5-19`, `20-49`, `50-249`, `250+` (ASCII hyphen). **Show them with an
 "1–4", "5–19", "20–49", "50–249", "250+", with "henkilöä" / "people".
 
 ### 3.3 `visitor_has` (optional multi-select, checkboxes)
-Question (draft, owner approves): fi "Onko sivustollasi jo jokin näistä?" / en "Does your
-website already have any of these?" Hint: fi "Valinnainen. Emme ehdota sitä, mitä sinulla jo
-on." / en "Optional. We won't suggest what you already have."
+Question (approved 2026-12-07): fi "Onko sivustollasi jo jokin näistä?" / en "Does your
+website already have any of these?" Hint: fi "Valinnainen. Tämä auttaa meitä ehdottamaan jotain
+uutta." / en "Optional. This helps us suggest something new."
 
 | id | fi | en |
 |---|---|---|
@@ -232,8 +232,8 @@ on." / en "Optional. We won't suggest what you already have."
 No "other", no free text.
 
 ### 3.4 `pain_point`
-Optional textarea, label (draft) fi "Mikä vie eniten aikaa?" / en "What takes the most time?",
-max 500 characters with a counter.
+Optional textarea, label fi "Mikä yrityksessäsi vie eniten aikaa? (valinnainen)" / en "What
+takes the most time in your company? (optional)", max 500 characters with a counter.
 
 ---
 
@@ -267,16 +267,20 @@ All assessment pages:
    | status | fi | en |
    |---|---|---|
    | `pending`, `crawling` | Luetaan verkkosivujasi | Reading your website |
-   | `analysing` | Analysoidaan | Analysing |
+   | `analysing` | Etsitään automaatiomahdollisuuksia | Looking for automation opportunities |
    | `writing` | Kirjoitetaan raporttia | Writing your report |
 
-   Copy under the steps: fi "Tämä kestää noin 1–2 minuuttia. Voit pitää tämän välilehden auki."
-   / en "This takes about 1–2 minutes. Keep this tab open." Never promise a shorter time, and
+   Copy under the steps: fi "Tämä kestää noin 1–2 minuuttia. Pidä tämä välilehti auki, kunnes
+   raportti on valmis." / en "This takes about 1–2 minutes. Keep this tab open until the
+   report is ready." Never promise a shorter time, and
    never promise access after the tab is closed. Polling rules in §5.3.
 4. **`ready`, locked** ([`ready-locked.json`](a6-contract/fixtures/ready-locked.json)): the
    preview (§5.2) and the unlock form (§4.3).
-5. **Unlock** (§2.4) → the full report from the response (§5.2), plus fi "Lähetimme linkin
-   raporttiin sähköpostiisi." / en "We have sent a link to the report to your email."
+5. **Unlock** (§2.4) → the full report from the response (§5.2), plus fi "Lähetämme linkin
+   raporttiin myös sähköpostiisi. Jos viestiä ei näy, tarkista roskapostikansio." / en
+   "We'll also send a link to the report to your email. If you don't see it, check your spam
+   folder." (The mail goes out after the response, and the per-recipient limit can skip it:
+   never say it has been sent.)
 6. **`insufficient`** / **`failed`**: §5.2 / §5.1. Offer "Tee uusi kartoitus" / "Start a new
    assessment", which clears `bv:assessment:flow`.
 7. **On load**, if `bv:assessment:flow` exists, resume: call status and continue from that
@@ -322,8 +326,7 @@ Checkbox texts **verbatim**:
   - Suggested link line: fi "Lue tietosuojaseloste." / en "Read the privacy notice."
 - **Optional**, **unchecked by default**:
   - fi: **Saa lähettää yhden muistutusviestin**
-  - en: **You may send me one reminder** (owner to confirm the English wording; the Finnish
-    one is fixed)
+  - en: **Send me one reminder email about the assessment**
 
 Map `contact_consent` to the required box and `reminder_consent` to the optional one. The
 submit button stays enabled; the required box is validated client-side and by the API (`422`,
@@ -341,39 +344,91 @@ answer and nothing happens.
 ### 4.5 Unsubscribe page `/kartoitus/lopeta#<token>`
 Same fragment handling as §4.2 (store first in `sessionStorage` under
 `bv:assessment:unsubscribe`, then `replaceState`; reload reads storage).
-Show fi "Haluatko, ettemme lähetä sinulle muistutusta tästä kartoituksesta?" / en "Do you want
-us not to send you a reminder about this assessment?" and a button fi "Peru muistutus" / en
-"Cancel the reminder". **Nothing is sent on load.** On click → §2.5:
-- `204` → fi "Valmis. Emme lähetä sinulle muistutusta." / en "Done. We won't send you a
-  reminder."
+What the button does: no reminder is sent to this address on any assessment that is still
+stored (the reminder from this link has normally gone out already). It does not stop report
+emails the person asks for later.
+
+Show fi "Haluatko, ettemme lähetä sinulle muistutusviestejä?" / en "Do you want us to stop
+sending you reminder emails?" and a button fi "Peru muistutusviestit" / en "Stop reminder
+emails". **Nothing is sent on load.** On click → §2.5:
+- `204` → fi "Valmis. Emme lähetä sinulle muistutusviestejä." / en "Done. We won't send you
+  reminder emails."
 - `404` → fi "Linkki on vanhentunut tai virheellinen." / en "This link has expired or is not
   valid."
 
-### 4.6 Bot page `/bot`
-The crawler identifies itself as `BizVisionBot` with this URL. Content (draft for the owner):
-what BizVisionBot is (it reads a website's public pages once, when someone requests an AI
-automation assessment of that site on bizvision.fi), what it fetches (at most 15 public pages
-of the requested site, no forms, no logins), that it respects `robots.txt`, how to block it:
+### 4.6 Bot pages `/bot` and `/en/bot` (approved 2026-12-07)
+The crawler's user agent is `BizVisionBot/1.0 (+https://bizvision.fi/bot)`, so
+`https://bizvision.fi/bot` must reach the Finnish page. Text, verbatim:
 
-```
-User-agent: BizVisionBot
-Disallow: /
-```
+**fi**
 
-and a contact address (`info@bizvision.fi`). Fetched page text is kept for at most 7 days.
+> # BizVisionBot
+> BizVisionBot on BizVision Oy:n verkkolukija. Se lukee verkkosivuston julkisia sivuja kahdessa
+> tilanteessa: kun joku pyytää sivustosta tekoälyautomaation kartoituksen osoitteessa
+> bizvision.fi/kartoitus, ja kun BizVisionin asiakas haluaa oman sivustonsa sisällön
+> chat-avustajansa tietopohjaksi.
+>
+> ## Mitä se tekee
+> - Kartoituksessa se lukee pyydetyltä sivustolta enintään 15 julkista sivua sekä
+>   robots.txt-tiedoston ja enintään viisi sivukarttaa yhdellä käynnillä, enintään noin 25
+>   sekunnin ajan.
+> - Se ei täytä lomakkeita, ei kirjaudu sisään eikä lataa PDF-tiedostoja.
+> - Se noudattaa sivuston robots.txt-tiedostoa.
+> - Kartoitusta varten luettu teksti säilytetään 7 päivää, ja se poistetaan seuraavassa
+>   päivittäisessä siivouksessa. Jos sama sivusto kartoitetaan uudelleen sinä aikana, lukija
+>   ei yleensä käy sivustolla uudelleen.
+>
+> ## Näin estät sen
+> Lisää sivustosi robots.txt-tiedostoon:
+>
+>     User-agent: BizVisionBot
+>     Disallow: /
+>
+> Kun lukija on estetty, sivustosta ei tehdä kartoitusta.
+>
+> ## Yhteystiedot
+> Kysymykset ja pyynnöt: info@bizvision.fi
+
+**en**
+
+> # BizVisionBot
+> BizVisionBot is BizVision Oy's web reader. It reads a website's public pages in two cases:
+> when someone requests an AI automation assessment of the site at bizvision.fi/kartoitus,
+> and when a BizVision customer wants their own site's content as the knowledge base for
+> their chat assistant.
+>
+> ## What it does
+> - For an assessment, it reads at most 15 public pages of the requested site, plus
+>   robots.txt and up to five sitemap files, in one visit, for at most about 25 seconds.
+> - It does not fill in forms, log in or download PDF files.
+> - It follows the site's robots.txt.
+> - Text read for an assessment is kept for 7 days and deleted at the next daily cleanup. If
+>   the same site is assessed again within that time, the reader usually does not visit
+>   again.
+>
+> ## How to block it
+> Add this to your site's robots.txt:
+>
+>     User-agent: BizVisionBot
+>     Disallow: /
+>
+> When the reader is blocked, no assessment of the site is made.
+>
+> ## Contact
+> Questions and requests: info@bizvision.fi
 
 ---
 
 ## 5. Rendering and behaviour
 
-### 5.1 Visitor messages for errors (draft copy, owner approves)
+### 5.1 Visitor messages for errors (approved 2026-12-07)
 
 | case | fi | en |
 |---|---|---|
-| create `403 forbidden` | Kartoitus ei ole juuri nyt käytettävissä. Kokeile myöhemmin uudelleen tai varaa ilmainen auditointi. | The assessment is not available right now. Please try again later or book the free audit. |
+| create `403 forbidden` | Kartoitus ei ole juuri nyt käytettävissä. Kokeile myöhemmin uudelleen tai varaa maksuton tekoälyauditointi. | The assessment is not available right now. Please try again later or book the free AI audit. |
 | `invalid_url` | Tarkista verkkosivun osoite, esimerkiksi esimerkki.fi. | Check the website address, for example example.com. |
-| `rate_limited` (create or unlock) | Olet tehnyt jo useita kartoituksia. Kokeile uudelleen myöhemmin. | You have made several assessments already. Please try again later. |
-| `daily_cap` | Kartoituksia on tänään tehty enimmäismäärä. Kokeile huomenna uudelleen tai varaa ilmainen auditointi. | Today's assessments are fully booked. Please try again tomorrow or book the free audit. |
+| `rate_limited` (create or unlock) | Tästä verkosta on tehty jo useita kartoituksia. Kokeile uudelleen myöhemmin. | Several assessments have already been made from this network. Please try again later. |
+| `daily_cap` | Kartoituksia on tänään tehty enimmäismäärä. Kokeile huomenna uudelleen tai varaa maksuton tekoälyauditointi. | Today's assessments are fully booked. Please try again tomorrow or book the free AI audit. |
 | `unavailable`, other 5xx, network | Palvelu on tilapäisesti poissa käytöstä. Kokeile hetken päästä uudelleen. | The service is temporarily unavailable. Please try again shortly. |
 | status `403` on the report page | as `unavailable` | |
 | `failed` + `unreachable` | Emme saaneet yhteyttä sivustoon. Tarkista osoite ja kokeile uudelleen. | We could not reach the website. Check the address and try again. |
@@ -381,7 +436,7 @@ and a contact address (`info@bizvision.fi`). Fetched page text is kept for at mo
 | `failed` + `robots_disallowed` | Sivuston asetukset (robots.txt) eivät salli sen lukemista, joten emme tehneet kartoitusta. | The website's settings (robots.txt) do not allow reading it, so we did not make the assessment. |
 | `failed` + `internal` | Kartoituksessa tapahtui virhe. Kokeile uudelleen. | Something went wrong with the assessment. Please try again. |
 
-Wherever "ilmainen auditointi" / "the free audit" appears, link it to
+Wherever "maksuton tekoälyauditointi" / "the free AI audit" appears, link it to
 `https://www.bizvision.fi/ai-audit` / `https://www.bizvision.fi/en/ai-audit`. A `failed` or
 `insufficient` result always offers that link too. Never show the raw `error_code`.
 
@@ -398,7 +453,7 @@ Wherever "ilmainen auditointi" / "the free audit" appears, link it to
   full report to see the rest").
 - **Report**: `title`; section "Yrityksesi lyhyesti" / "Your company in brief"
   (`company_summary`); "Mahdollisuudet" / "Opportunities" (each `Opportunity`);
-  `pain_point_note` under "Mainitsemastasi ajankäytöstä" / "About what takes your time",
+  `pain_point_note` under "Kertomasi aikaa vievä työ" / "What you told us takes time",
   **only if non-empty**; "Mistä aloittaa" / "Where to start" (`where_to_start.process_name` +
   `reason`); "Seuraava askel" / "Next step" (`next_step.text` and a button to
   `next_step.audit_url`); `honest_note` at the end, muted.
@@ -458,7 +513,7 @@ Wherever "ilmainen auditointi" / "the free audit" appears, link it to
       optional one unchecked by default; `contact_consent` and `reminder_consent` mapped
       correctly.
 - [ ] After unlock the full report (fixtures `ready-unlocked.json`, `ready-unlocked-en.json`)
-      and the "we have sent a link" line.
+      and the "we'll also send a link" line (never "we have sent").
 - [ ] `pain_point_note` section hidden when empty; `builds_on_existing` hidden when empty.
 - [ ] Hours formatted per locale with "(arvio)" / "(estimate)".
 - [ ] `insufficient` and each `failed-*` fixture show their texts and the audit link.
@@ -488,7 +543,8 @@ Wherever "ilmainen auditointi" / "the free audit" appears, link it to
 - [ ] CSP `connect-src` allows `https://agents.bizvision.fi`.
 - [ ] No `dangerouslySetInnerHTML` / Markdown rendering of API text.
 - [ ] Vercel previews run on the mock (fixtures); no preview calls the production API.
-- [ ] `/bot` and `/en/bot` pages exist (§4.6).
+- [ ] `/bot` and `/en/bot` pages exist (§4.6), and `https://bizvision.fi/bot` (no `www`, the
+      address in the crawler's user agent) redirects to the bot page.
 - [ ] Sitemap entries for the assessment and bot pages exist behind one switch, **off**.
 - [ ] Chat widget still present on the assessment pages.
 - [ ] Keyboard and screen reader: the form, the checkboxes, progress (a polite live region
