@@ -237,7 +237,14 @@ Scoring per report:
 ## 13. Handoff (2026-12-05, A6 status 2026-12-07)
 
 ### A6 (2026-12-07)
-- **API side done, local only** (not pushed, not deployed): see §11 A6 and ADR-017.
+- **API side done and deployed** (2026-12-07, `83dd5cf`, launch runbook step 1; assessment still off
+  for `bizvision`): see §11 A6 and ADR-017. Result and findings: `docs/runbook-a6-launch.md`,
+  "Result of the run".
+- **Deploy script findings** (2026-12-07): caddy was force-recreated on every deploy (the last step
+  of `deploy.sh`), restarting the only public entry point; a `new_job` sent right after the api
+  turned healthy got a 502 from Caddy, most likely during that recreate. Proposed: check the api
+  through Caddy before the worker step, recreate caddy only when its Caddyfile changed,
+  `WORKER_PAUSE` for the busy-worker test. Runbook step 1 rewritten.
 - **Site wording approved** by the owner (2026-12-07), in the contract.
 - **Before launch step 5 (linking the CTAs), a chat commit:** the chat side still says "ilmainen auditointi" / "the free audit" (`faq/bizvision.yaml`, the starter questions in `tenants/bizvision.yaml`, `evals/bizvision.yaml`, `widget/e2e/live.spec.ts`); the assessment pages say "maksuton tekoälyauditointi" / "the free AI audit". Align them (re-ingest the FAQ, rerun the chat evals).
 - **Next:** the site session implements `docs/a6-api-contract.md`; the owner resolves the privacy draft's TODOs and publishes; then the launch runbook. Bump `handoff.privacy_notice_version` to `"2026-12"` once the notice is live.
@@ -250,7 +257,7 @@ Scoring per report:
 
 ### Open items
 1. **Names check: built** (2026-12-05, `agents/assessment/names.py`, ADR-014). Not yet seen in a real run. It misses names that are not on the given-name list, in no `first.last@` address and next to no job title.
-2. **Early backend deploy: done** (2026-12-06, `docs/runbook-a4-deploy.md`, commit `0e3fc5d`). The worker split, graceful shutdown (6b), stale-job recovery (6c) and API-to-worker calls all behaved as designed; details and the Neon password incident (rotated) are in the runbook. The assessment stays disabled for `bizvision`; migrations are at 0010 in production. The deploy-while-busy check is still open (runbook step 9, at the next deploy).
+2. **Early backend deploy: done** (2026-12-06, `docs/runbook-a4-deploy.md`, commit `0e3fc5d`). The worker split, graceful shutdown (6b), stale-job recovery (6c) and API-to-worker calls all behaved as designed; details and the Neon password incident (rotated) are in the runbook. The assessment stays disabled for `bizvision`; migrations are at 0010 in production. The deploy-while-busy check is still open: tried 2026-12-07 (A6 launch step 1), not achieved (the job got a 502 and the worker was replaced idle). Repeat at the next deploy (the privacy-notice version bump) with `WORKER_PAUSE`.
 3. **A5:** plan approved 2026-12-05 (ADR-015). A5.1 and A5.2 done. The site pages `/kartoitus/raportti`, `/kartoitus/lopeta` and their English pages are A6.
 4. **Final 3-site check before A6** (settled by the owner, 2026-12-05):
    - Three new sites the owner picks before A6, unseen by any tuning: independent SMEs in industries we cover, one of them with a product catalogue (tests the catalogue rule).

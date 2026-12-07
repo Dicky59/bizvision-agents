@@ -74,24 +74,41 @@ def test_deploy_applies_caddyfile_changes() -> None:
     script = (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
     validate = script.index("caddy caddy validate --config /etc/caddy/Caddyfile")
     migrate = script.index("alembic upgrade head </dev/null")
+    compare = script.index(
+        "$C exec -T caddy cat /etc/caddy/Caddyfile </dev/null | cmp -s - deploy/Caddyfile"
+    )
     recreate = script.index("$C up -d --force-recreate --no-deps caddy")
-    assert validate < migrate < recreate < script.index('echo "remote steps done"')
+    assert validate < migrate < compare < recreate < script.index('echo "remote steps done"')
+
+
+def test_deploy_checks_the_api_through_caddy_before_the_worker() -> None:
+    """A healthy api container does not prove that caddy reaches it (2026-12-07: a 502 right
+    after "healthy"). Visitors' path first, then the worker."""
+    script = (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
+    healthy = script.index('[ "${status:-}" = "healthy" ] ||')
+    checked = script.index("via_caddy\n", healthy)
+    worker = script.index("$C up -d --remove-orphans")
+    assert healthy < checked < worker
+    assert '--resolve "$PUBLIC_HOST:443:127.0.0.1"' in script
 
 
 def test_remote_deploy_commands_cannot_eat_the_script() -> None:
-    """The remote part of deploy.sh is fed to `bash -s` on stdin. `compose run` attaches stdin
-    (also with -T), so without </dev/null it swallows the remaining steps and bash exits 0."""
+    """The remote part of deploy.sh is fed to `bash -s` on stdin. `compose run` and `exec` attach
+    stdin (also with -T), so without </dev/null it swallows the remaining steps and bash exits 0.
+    The redirect belongs to the compose command itself: before any pipe on the line."""
     script = (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
     heredoc = re.search(r"<<'REMOTE'[^\n]*\n(.*?)^REMOTE$(.*)", script, re.DOTALL | re.MULTILINE)
     assert heredoc is not None
     remote, local = heredoc.groups()
     runs = [
-        line for line in remote.splitlines() if re.search(r"(\$C|docker( compose)?) run ", line)
+        line
+        for line in remote.splitlines()
+        if re.search(r"(\$C|docker( compose)?) (run|exec) ", line)
     ]
-    assert runs, "expected at least the migration step"
+    assert len(runs) >= 3, "expected the validate, migration and Caddyfile-compare steps"
     for line in runs:
         assert " -T " in line, line
-        assert line.rstrip().endswith("</dev/null"), line
+        assert line.split("|")[0].rstrip().endswith("</dev/null"), line
     # A truncated remote run must fail locally: the marker is the last remote command.
     assert remote.rstrip().splitlines()[-1] == 'echo "remote steps done"'
     assert "grep -qxF 'remote steps done'" in local

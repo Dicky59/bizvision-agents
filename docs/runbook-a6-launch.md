@@ -23,6 +23,46 @@ migration, use `scripts/neon-url.sh --run <base>` (A4 runbook step 1).
 **Expected LLM cost:** step 1 about EUR 0.10, steps 3–4 about EUR 0.10 per assessment
 (about 6 assessments: EUR 0.60). Allow EUR 1.
 
+## Result of the run (2026-12-07, step 1)
+
+Run by the owner, deploying `83dd5cf`.
+
+- Step 0, server: `PREV` = `0e3fc5d`, the secret is present, no stored `assessment` block. IP
+  check over 168 h of caddy, api and worker logs: 0 public addresses.
+- Deploy: build about 40 s, no migration note, `deployed.`, the public `/healthz` answered.
+- **Busy-worker test not achieved.** `new_job` was sent right after `waiting for api to become
+  healthy… ok` and got **502 from Caddy**, so the worker was replaced while idle. The healthz watch
+  loop (every 2 s) showed no non-200 line.
+- After the deploy: `new_job` 202, `ready` in 26 s, attempts 1, EUR 0.099 (2 calls: the crawl
+  came from the cache). `ps` healthy, alembic 0010, `ASSESSMENT=absent` smoke passed.
+  `deploytest` deleted; `new_job` answered 403 afterwards.
+
+**Findings (read-only, 2026-12-07):**
+
+1. *Caddy restarted on every deploy.* It is not the worker step: `deploy.sh` force-recreated caddy
+   at its end on every deploy (for Caddyfile changes), and that output follows `replacing the
+   worker (…)` with no heading of its own. A local repro of the deploy sequence (Compose v5.7,
+   same depends_on, bind mount, volumes and ports) shows the worker step leaving caddy
+   `Running`; only the final step recreates it. To confirm on the server: in the deploy output
+   the caddy `Recreate` lines come after `worker-1 Started`. If they come before it, the server's
+   Compose behaves differently: report `docker compose version`.
+2. *The 502.* The api never answers 502 itself, and an unreachable worker still gives 202 (the
+   kick is fire-and-forget). After `ok` the api container is not touched again (the worker step
+   shows it `Running`). So the 502 came from Caddy failing to complete the request upstream, and
+   the only thing on that path after `ok` is the caddy recreate a few seconds later, which is
+   where the `new_job` sent by hand would land. Most likely: the request hit the old caddy as it
+   shut down. Not proven: the old container's log, which would show it, was deleted by that
+   recreate. The watch loop missed it because the outage was shorter than its 2 s step.
+3. *Changed in `deploy.sh`:* after `healthy`, the server checks `/healthz` **through Caddy**
+   (`waiting for the api through caddy… ok`, its own address under the public name); caddy is
+   recreated only when the Caddyfile it runs differs from the checkout; the worker step prints
+   its duration; `WORKER_PAUSE=<s>` waits between the two so the busy-worker test has a real
+   window. `--no-deps` on the worker step was not taken: the step lists no services, so it would
+   change nothing there, and naming only the worker would stop compose-file changes to caddy
+   from being applied.
+4. Step 1 below is rewritten accordingly. The busy-worker test is repeated at the next deploy
+   (the privacy-notice version bump).
+
 ## 0. Before you start
 
 - [ ] The site pages are deployed on Vercel and reachable by URL, **not linked** from
@@ -60,20 +100,41 @@ pasting it anywhere public).
 ## 1. Deploy while the worker is busy (A4 runbook step 9)
 
 Create `deploytest` and the helpers exactly as in the A4 runbook, step 6 ("Create the test
-tenant" and "Helpers"). Start the healthz watch loop in a second laptop terminal (A4 step 3).
+tenant" and "Helpers").
 
-**Laptop**, in this order, with no pause:
+**Laptop, second terminal**, the watch loop (every 0.5 s, leave it running to the end of the step):
 
 ```bash
-new_job                       # see: 202
-scripts/deploy.sh <A6 sha>
+while true; do echo "$(date +%T.%3N) $(curl -s -o /dev/null -w '%{http_code}' --max-time 3 https://agents.bizvision.fi/healthz)"; sleep 0.5; done
 ```
 
-See: `previous: <PREV>`, no "migrations changed" note, `waiting for api to become healthy…
-ok`, **the API back before** `replacing the worker (…)`, then `deployed.` The watch loop
-shows a short gap only. Then `jobs_now` until the newest job is `ready` with
-`"attempts":1`. If the job had finished before `replacing the worker`, the test proved
-nothing: say so in the report.
+See: `200` twice a second.
+
+**Why the timing below:** the build takes about 40 s and a job with a cached crawl about 25 s,
+so a job sent before `deploy.sh` is finished before the worker is replaced. A job sent after the
+api is `healthy` must reach the old worker before the worker step starts, which without a
+pause comes within a second. `WORKER_PAUSE` holds the script there.
+
+**Laptop, first terminal:**
+
+```bash
+WORKER_PAUSE=20 scripts/deploy.sh <sha>
+```
+
+Wait for these two lines, then **at once** `new_job` (see `202`):
+
+```
+waiting for the api through caddy… ok
+pausing 20 s before replacing the worker (WORKER_PAUSE)
+```
+
+See: `previous: <PREV>`, the migrations note only if the deploy has one, `waiting for api to
+become healthy… ok`, `waiting for the api through caddy… ok`, then `replacing the worker (…)`
+and **`worker step took N s` with N well over 2** (the old worker finished the job first; an
+idle worker takes 1–2 s). `caddy: Caddyfile unchanged, not restarted` (unless the deploy changes
+the Caddyfile), `deployed.` The watch loop shows **no** non-200 line. Then `jobs_now` until the
+newest job is `ready` with `"attempts":1`. If N is 1–2 s, or `new_job` did not answer 202, the
+test proved nothing: say so in the report.
 
 **Server:**
 
