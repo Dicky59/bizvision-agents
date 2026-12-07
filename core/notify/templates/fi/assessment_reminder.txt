@@ -10,4 +10,4 @@ Tämä on ainoa muistutus, jonka lähetämme.
 {{ signature.company }}{% if signature.city %}, {{ signature.city }}{% endif %}
 
 
-Jos et halua meiltä enää viestejä: {{ unsubscribe_link }}
+Jos et halua meiltä muistutusviestejä: {{ unsubscribe_link }}

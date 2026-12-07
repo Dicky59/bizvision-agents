@@ -633,6 +633,7 @@ kept raw client addresses in memory until the next restart.
   (`docs/a6-contract/fixtures/`).
 - **Plain-text mail stays** unless mail-tester or a provider penalises it.
 - **No header nav item**: CTAs on the home and audit pages only (spec §12 Q4).
+- **Unsubscribe says what it stops** (owner): no reminders to the address on any stored assessment; report emails asked for later still go. The reminder's last line and the site page say "reminder emails", not "messages".
 - **The smoke test consumes nothing**: a bogus token, a honeypot create and a bad URL are
   answered before the per-IP limit and the daily cap and store no rows (tested).
 

@@ -10,4 +10,4 @@ This is the only reminder we send.
 {{ signature.company }}{% if signature.city %}, {{ signature.city }}{% endif %}
 
 
-If you don't want any more messages from us: {{ unsubscribe_link }}
+If you don't want reminder emails from us: {{ unsubscribe_link }}
