@@ -26,8 +26,10 @@ class EmailMessage:
     reply_to: str | None = None
     # Resend sends a message with the same key and body once within 24 h
     idempotency_key: str | None = None
-    # shown instead of EMAIL_FROM's own name; the address stays
+    # shown instead of EMAIL_FROM's own name
     from_name: str | None = None
+    # used instead of EMAIL_FROM's address, only on the same (verified) domain
+    from_address: str | None = None
 
 
 @dataclass(frozen=True)
@@ -58,10 +60,19 @@ class ResendSender:
         self._from = email_from
         self._client = http_client or httpx.AsyncClient(timeout=15.0)
 
-    def _sender(self, name: str | None) -> str:
-        if not name:
+    def _sender(self, name: str | None, address: str | None = None) -> str:
+        default = parseaddr(self._from)[1]
+        if address and address.rpartition("@")[2].lower() != default.rpartition("@")[2].lower():
+            # Resend would refuse a domain it has not verified; send from the default instead
+            log.error("sender address ignored: not on the EMAIL_FROM domain")
+            address = None
+        if not name and not address:
             return self._from
-        address = parseaddr(self._from)[1]
+        if not name:
+            name = parseaddr(self._from)[0]
+        address = address or default
+        if not name:
+            return address
         quoted = " ".join(name.split()).replace("\\", "\\\\").replace('"', '\\"')
         return f'"{quoted}" <{address}>'
 
@@ -69,7 +80,7 @@ class ResendSender:
         # Header values must be single-line (visitor-controlled text can end up in the subject).
         subject = " ".join(message.subject.split())
         payload: dict[str, object] = {
-            "from": self._sender(message.from_name),
+            "from": self._sender(message.from_name, message.from_address),
             "to": [message.to],
             "subject": subject,
             "text": message.text,

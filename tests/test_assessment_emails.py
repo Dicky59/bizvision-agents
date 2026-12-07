@@ -366,6 +366,60 @@ async def test_visitor_mail_carries_the_tenants_sender_name_at_the_same_address(
     ]
 
 
+@pytest.mark.parametrize(
+    ("address", "visitor_from"),
+    [
+        ("kartoitus@notify.test", '"Maija Esimerkki, Testi" <kartoitus@notify.test>'),
+        # another domain is not verified in Resend: the default address is used
+        ("kartoitus@elsewhere.test", '"Maija Esimerkki, Testi" <ai@notify.test>'),
+    ],
+)
+async def test_visitor_mail_uses_its_own_address_and_the_lead_notification_does_not(
+    sessionmaker: SM, tenant_id: uuid.UUID, address: str, visitor_from: str
+) -> None:
+    aid = await unlocked(sessionmaker, tenant_id)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"id": "x"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    sender = ResendSender("key", "BizVision AI <ai@notify.test>", client)
+    cfg = config(sender_name="Maija Esimerkki, Testi", sender_address=address)
+    await emails.send_report_email(sessionmaker, sender, tenant_id, cfg, aid)
+    await notify_pending(sessionmaker, sender, tenant_id, cfg)
+    assert [json.loads(r.content)["from"] for r in seen] == [
+        visitor_from,
+        "BizVision AI <ai@notify.test>",
+    ]
+
+
+async def test_the_reminder_uses_the_sender_address(sessionmaker: SM, tenant_id: uuid.UUID) -> None:
+    await reminder_ready(sessionmaker, tenant_id)
+    outbox = Outbox()
+    cfg = config(sender_address="kartoitus@notify.test")
+    assert (
+        await emails.send_due_reminders(sessionmaker, outbox, tenant_id, cfg, backoff=())
+    ).sent == 1
+    assert outbox.messages[0].from_address == "kartoitus@notify.test"
+
+
+def test_a_sender_address_without_a_name_keeps_the_default_name() -> None:
+    sender = ResendSender("key", "BizVision AI <ai@notify.test>")
+    assert sender._sender(None, "kartoitus@notify.test") == '"BizVision AI" <kartoitus@notify.test>'
+    assert sender._sender(None, None) == "BizVision AI <ai@notify.test>"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["Kartoitus <k@notify.test>", "k@notify", "K@Notify.test", "k@notify.test\nBcc: x@y.z"],
+)
+def test_the_sender_address_must_be_a_plain_address(bad: str) -> None:
+    with pytest.raises(ValueError):
+        config(sender_address=bad)
+
+
 async def reminder_ready(
     sm: SM,
     tid: uuid.UUID,

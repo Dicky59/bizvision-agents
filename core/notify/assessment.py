@@ -48,6 +48,7 @@ def render_report_email(
     reply_to: str,
     idempotency_key: str,
     from_name: str = "",
+    from_address: str = "",
 ) -> EmailMessage:
     ctx: dict[str, object] = {
         "link": link,
@@ -62,6 +63,7 @@ def render_report_email(
         reply_to=reply_to,
         idempotency_key=idempotency_key,
         from_name=from_name or None,
+        from_address=from_address or None,
     )
 
 
@@ -76,6 +78,7 @@ def render_reminder_email(
     reply_to: str,
     idempotency_key: str,
     from_name: str = "",
+    from_address: str = "",
 ) -> EmailMessage:
     ctx: dict[str, object] = {
         "link": link,
@@ -91,6 +94,7 @@ def render_reminder_email(
         reply_to=reply_to,
         idempotency_key=idempotency_key,
         from_name=from_name or None,
+        from_address=from_address or None,
     )
 
 

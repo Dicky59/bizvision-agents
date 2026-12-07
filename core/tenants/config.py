@@ -1,3 +1,4 @@
+import re
 from typing import Literal, Self, get_args
 from urllib.parse import urlparse
 
@@ -127,8 +128,19 @@ class AssessmentConfig(_Strict):
     email_signature: EmailSignature | None = None
     # the From name of mail to visitors; empty: the platform's (EMAIL_FROM)
     sender_name: str = Field(default="", max_length=100)
+    # the From address of mail to visitors, on EMAIL_FROM's domain (checked when sending);
+    # empty: EMAIL_FROM's address. Lead notifications always use EMAIL_FROM
+    sender_address: str = Field(default="", max_length=254)
 
     _languages = field_validator("audit_url")(_both_languages)
+
+    @field_validator("sender_address")
+    @classmethod
+    def _plain_address(cls, v: str) -> str:
+        v = v.strip()
+        if v and not re.fullmatch(r"[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+", v):
+            raise ValueError("sender_address must be a plain lowercase ASCII address")
+        return v
 
     @model_validator(mode="after")
     def _can_send_mail(self) -> Self:

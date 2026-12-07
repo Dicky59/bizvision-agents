@@ -83,6 +83,7 @@ async def send_report_email(
             reply_to=str(cfg.handoff.email),
             idempotency_key=f"report/{assessment_id}",
             from_name=settings.sender_name,
+            from_address=settings.sender_address,
         )
 
     result = SendResult(ok=False)
@@ -182,6 +183,7 @@ async def send_reminder(
             reply_to=str(cfg.handoff.email),
             idempotency_key=f"reminder/{assessment_id}",
             from_name=settings.sender_name,
+            from_address=settings.sender_address,
         )
 
     result = SendResult(ok=False)
