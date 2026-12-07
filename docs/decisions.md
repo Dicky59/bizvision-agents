@@ -597,3 +597,50 @@ The final 3-site check passed on the owner's marks, but one report's evidence UR
 - The report page (A6) cannot show sources. A page title or a path-less source would carry the same name risk and is not planned.
 - The same person-name risk is not removed from the stored report: whoever reads the admin listing sees the URLs. The 90-day retention applies.
 - A test asserts that neither the preview nor the report JSON contains `evidence`, the assessed domain or any stored evidence URL, and that the configured audit link comes through.
+
+---
+
+## ADR-017 — Phase 2 A6: launch switches, visitor sender, limiter keys (2026-12-07)
+
+### Context
+A6 puts the assessment live. Until now `enabled: false` refused every assessment route and the
+job runner failed a disabled tenant's waiting jobs, while the hourly job still sent reminders
+whose links then answered 403. The privacy notice review also found that the per-IP limiter
+kept raw client addresses in memory until the next restart.
+
+### Decisions (owner, 2026-12-07)
+- **`enabled: false` refuses creation only.** Status, preview, unlock, the token-only report
+  and unsubscribe keep working for assessments that exist, and the job runner keeps running
+  their pending and stale jobs. A visitor whose job was running at the switch can still
+  unlock. Only a paused tenant or a missing `assessment:` block fails waiting jobs.
+- **`reminders_enabled`** (default true) stops reminders independently of `enabled`. Due
+  reminders are not claimed while it is off, so they all go out at the next hourly run after
+  it is switched back on, if still within 14 days of their report email.
+- **`sender_address`**: the From address of visitor mail (`kartoitus@notify.bizvision.fi`).
+  Lead notifications keep `EMAIL_FROM`. Used only on `EMAIL_FROM`'s domain (the one verified in
+  Resend); another domain falls back to the default address with an error logged, so a typo
+  cannot stop mail. Checked at send time because tenant config does not know `EMAIL_FROM`.
+- **Rate-limit keys hold no address.** `ip_key` = HMAC-SHA256 under a random key made at
+  process start (memory only, never logged or stored). A plain hash of an IPv4 address is
+  reversible by trying all 2^32. Counters already reset on restart, so a new key per process
+  costs nothing. The limiter prunes keys idle for 24 h, checking at most every 10 minutes while
+  requests come in (`prune()` was never called before).
+- **Validation errors on `/v1/assessment/*`** use the common shape:
+  `422 {"error":{"code":"invalid_request","fields":[...]}}`, top-level field names only, no
+  input echoed. Other routes keep FastAPI's default (the widget is unchanged).
+- **Vercel previews get no production origin.** `allowed_origins` is exact-match and preview
+  hostnames are random; a wildcard would widen CORS. Previews use the contract's fixtures
+  (`docs/a6-contract/fixtures/`).
+- **Plain-text mail stays** unless mail-tester or a provider penalises it.
+- **No header nav item**: CTAs on the home and audit pages only (spec §12 Q4).
+- **The smoke test consumes nothing**: a bogus token, a honeypot create and a bad URL are
+  answered before the per-IP limit and the daily cap and store no rows (tested).
+
+### Consequences
+- Turning the assessment off no longer cuts off links already emailed. The rollback to code
+  before A6 does: it must also drop the two new config keys first (runbook R(c)).
+- A report email has no switch of its own: stopping it means stopping new assessments.
+- The limiter's memory holds keyed hashes only; with no traffic at all, idle keys wait for the
+  next request or the next restart to be pruned.
+- The site's API contract is `docs/a6-api-contract.md`; its fixtures are validated against the
+  response models, so the API and the contract cannot drift silently.

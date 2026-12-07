@@ -129,6 +129,9 @@ assessment:
   per_ip: { per_hour: 3, per_day: 10 }
   report_retention_days: 90          # report page + stored result, from unlock
   reminder_delay_days: 3
+  reminders_enabled: true            # A6: off stops reminders only (ADR-017)
+  sender_name: "..."                 # From name of visitor mail
+  sender_address: kartoitus@notify.bizvision.fi  # A6: From address of visitor mail, EMAIL_FROM's domain
   audit_url: { fi: https://www.bizvision.fi/ai-audit, en: https://www.bizvision.fi/en/ai-audit }
   # required while enabled: the site pages the emailed links open (token as #fragment)
   report_url: { fi: .../kartoitus/raportti, en: .../en/assessment/report }
@@ -147,6 +150,8 @@ assessment:
 ```
 
 For `bizvision`, the overall `limits.monthly_budget_eur` rises from 30 to **45** in the same change. Both guards apply to assessment calls. Chat has no cap of its own: capping the assessment at 15 leaves it at least 30. The owner raises the Anthropic prod workspace limit to match.
+
+**`enabled: false` refuses new assessments only** (A6, ADR-017): existing ones keep status, preview, unlock, report and unsubscribe, and their jobs still run.
 
 `TenantConfig` forbids unknown keys: once this block is stored, rolling back to code without it breaks config validation (in the runbook). A tenant without the block gets no `assessment` key at all, so it is unaffected. `packages` must be exactly the four ids, and their texts are approved by the owner.
 
@@ -202,7 +207,7 @@ Scoring per report:
 - **A4.1, form question** (decided 2026-12-04, backend done 2026-12-05; website part in A6): an optional multi-select, "does the site already have": chat, online booking, client portal, newsletter. (No "other" and no free text field: the pain point field covers free description. Owner, 2026-12-05.) Data model: `assessments.visitor_has` (text array, nullable, from a fixed list; no free text), in the migration, the create endpoint and its tests. Pipeline: each answer joins `already_has` as the most trusted source, marked as the visitor's own statement; a ticked chat rules out a chat assistant (**enforced in code**: every `assistant` suggestion is dropped; extending an existing chat belongs in the audit), a ticked booking rules out booking (prompt only: it has no package). The detector still runs, and an unticked box proves nothing. Website: the field on both form pages, with locale strings and a privacy-notice check.
 - **A4 — API + jobs. Implemented 2026-12-05** (jobs in a separate `worker` service; CLI and eval runs outside the daily cap; decided 2026-12-05: failed jobs count toward the daily cap; a test proves that tokens never appear in request, error or job logs; a token stops working at the latest when retention deletes the assessment): endpoints (including the token-only lookup), background runner (2 concurrent, restart recovery), polling, unlock and gating, rate limits, DB-counted daily cap and recipient limits, token handling, CORS changes, admin listing.
 - **A5 — Emails** (A5.1, report email and lead notification, implemented 2026-12-05; A5.2, reminder and unsubscribe, implemented 2026-12-05): report email, lead notification, reminder job, unsubscribe. `notify-pending` and lead notification must dispatch by `source` (today they assume chat leads). Unsubscribe uses a confirm page with POST, because mail scanners follow GET links; consider `List-Unsubscribe` headers.
-- **A6 — Site + go-live** (the form must include the honeypot field `fax`, hidden): site pages, bot info page and privacy notice (bizvision repo), run the migration on a Neon branch first (ADR-001), deploy, smoke tests (extend `scripts/smoke.sh`), real-device check.
+- **A6 — Site + go-live** (the form must include the honeypot field `fax`, hidden): site pages, bot info page and privacy notice (bizvision repo), deploy, smoke tests (extend `scripts/smoke.sh`), real-device check. **API side done 2026-12-07** (ADR-017): create-only kill switch, `reminders_enabled`, `sender_address`, keyed-hash limiter keys, uniform 422s, smoke checks, `scripts/neon-url.sh`. No migration in A6, so no Neon branch run this time. Site brief: `docs/a6-api-contract.md` (+ fixtures). Privacy draft: `docs/a6-privacy-notice-draft.md`. Launch: `docs/runbook-a6-launch.md`.
 
 **A6 launch checklist, mail** (owner, 2026-12-05; SPF, DKIM and DMARC `p=none` passed in the first real send):
 - [ ] Once the report pages exist: test the report email with mail-tester.com.
@@ -227,9 +232,14 @@ Scoring per report:
 1. ~~**A2:** Industry list for the form select.~~ Decided 2026-11-30: `agents/assessment/industries.py` (13 industries + "other", no free text).
 2. ~~**A3:** Haiku vs Sonnet.~~ Decided 2026-11-30: Sonnet.
 3. **A5** (decided 2026-12-05: yes, a second command in the same unit): Reminder scheduling. Proposal: a systemd timer, run together with the hourly `notify-pending` job so Neon wakes once (ADR-001, ADR-008).
-4. **A6:** Whether to add the assessment to the header nav or only as CTAs.
+4. ~~**A6:** Whether to add the assessment to the header nav or only as CTAs.~~ Decided 2026-12-07: CTAs only (home and audit pages); revisit after a month.
 
-## 13. Handoff (2026-12-05)
+## 13. Handoff (2026-12-05, A6 status 2026-12-07)
+
+### A6 (2026-12-07)
+- **API side done, local only** (not pushed, not deployed): see §11 A6 and ADR-017.
+- **Owner's review open:** the site wording in the contract (checkboxes, `visitor_has`, progress and error copy, bot pages). Changes come as one small wording commit.
+- **Next:** the site session implements `docs/a6-api-contract.md`; the owner resolves the privacy draft's TODOs and publishes; then the launch runbook. Bump `handoff.privacy_notice_version` to `"2026-12"` once the notice is live.
 
 ### State
 - **A3 closed** (gate met, ADR-013). Frozen at tag `a3-freeze`.
