@@ -91,7 +91,10 @@ See: `origin/master`; and nothing from `git status`.
 1. Neon console → project `lucky-haze-24832414` → Branches → create `migration-test` from
    `production`. It holds a copy of real data.
 2. Copy its **direct** connection string (host without `-pooler`).
-3. **Laptop:**
+3. **Laptop.** Since A6, use the script: `git checkout <sha>`, then
+   `scripts/neon-url.sh --run <base revision>` (it prompts for the string, shows only its masked
+   shape, asks you to type the branch's endpoint id, then runs the round trip below), then
+   `git checkout master`. The manual sequence it replaces, kept for reference:
 
 ```bash
 git checkout 0e3fc5d
