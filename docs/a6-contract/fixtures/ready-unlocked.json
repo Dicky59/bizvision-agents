@@ -1,0 +1,58 @@
+{
+  "assessment_id": "0b5e7f3a-6c1d-4e2b-9a8f-2d4c6e8a1b3c",
+  "status": "ready",
+  "language": "fi",
+  "error_code": null,
+  "unlocked": true,
+  "preview": null,
+  "report": {
+    "kind": "report",
+    "language": "fi",
+    "title": "Tekoälyautomaation mahdollisuudet — Esimerkki Oy",
+    "company_name": "Esimerkki Oy",
+    "company_summary": "Esimerkki Oy on kuvitteellinen pyöräkorjaamo, joka huoltaa ja myy polkupyöriä. Sivuston mukaan asiakkaat ovat pääosin kuluttajia.",
+    "opportunities": [
+      {
+        "process_name": "Huoltoaikojen sopiminen puhelimessa",
+        "why_time_consuming": "Pienessä pyöräkorjaamossa ajat sovitaan tyypillisesti puhelimessa kesken korjaustyön, ja keväällä soittoja tulee usein paljon.",
+        "how_ai_helps": "Verkkosivun chat-avustaja vastaa yleisimpiin kysymyksiin huollon kestosta ja kerää ajanvarauspyynnöt lomakkeella. Henkilökunta vahvistaa ajat.",
+        "hours_per_week_min": 2.0,
+        "hours_per_week_max": 4.0,
+        "package": "assistant",
+        "package_name": "AI-asiakaspalvelija",
+        "builds_on_existing": ""
+      },
+      {
+        "process_name": "Varaosatilausten seuranta",
+        "why_time_consuming": "Tilausvahvistukset tulevat tyypillisesti sähköpostiin eri muodoissa.",
+        "how_ai_helps": "Sähköpostiagentti poimii vahvistuksista toimituspäivät ja laatii luonnoksen asiakkaalle lähetettävästä tilannetiedosta. Ihminen hyväksyy viestin.",
+        "hours_per_week_min": 1.0,
+        "hours_per_week_max": 2.5,
+        "package": "email_agent",
+        "package_name": "Sähköpostiagentti",
+        "builds_on_existing": ""
+      },
+      {
+        "process_name": "Kuukausittainen myyntikooste",
+        "why_time_consuming": "Kassan ja verkkokaupan luvut yhdistetään usein käsin taulukkoon.",
+        "how_ai_helps": "Raportointiautomaatio kokoaa luvut ja kirjoittaa niistä lyhyen yhteenvedon.",
+        "hours_per_week_min": 0.5,
+        "hours_per_week_max": 1.5,
+        "package": "reporting",
+        "package_name": "Raportointiautomaatio",
+        "builds_on_existing": ""
+      }
+    ],
+    "pain_point_note": "Lomakkeessa mainittua kirjanpitoa ei ehdoteta automatisoitavaksi, koska sivustolla ei ole siitä tietoa. Asia kannattaa käydä läpi auditoinnissa.",
+    "where_to_start": {
+      "process_name": "Huoltoaikojen sopiminen puhelimessa",
+      "reason": "Hyöty näkyy heti sesongissa, ja käyttöönotto on kevyt."
+    },
+    "next_step": {
+      "text": "Varaa maksuton 20–30 minuutin tekoälyauditointi, niin käydään prosessit läpi.",
+      "audit_url": "https://www.bizvision.fi/ai-audit"
+    },
+    "honest_note": "Kartoitus perustuu vain julkiseen verkkosivustoon. Auditoinnissa katsotaan todelliset työtavat."
+  },
+  "insufficient": null
+}

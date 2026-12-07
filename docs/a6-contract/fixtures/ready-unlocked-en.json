@@ -1,0 +1,48 @@
+{
+  "assessment_id": "0b5e7f3a-6c1d-4e2b-9a8f-2d4c6e8a1b3c",
+  "status": "ready",
+  "language": "en",
+  "error_code": null,
+  "unlocked": true,
+  "preview": null,
+  "report": {
+    "kind": "report",
+    "language": "en",
+    "title": "AI automation opportunities — Example Ltd",
+    "company_name": "Example Ltd",
+    "company_summary": "Example Ltd is a fictional bicycle repair shop that services and sells bikes.",
+    "opportunities": [
+      {
+        "process_name": "Booking service appointments by phone",
+        "why_time_consuming": "A small repair shop typically agrees times by phone during repair work.",
+        "how_ai_helps": "A website chat assistant answers common questions and collects booking requests with a form. Staff confirm the times.",
+        "hours_per_week_min": 2.0,
+        "hours_per_week_max": 4.0,
+        "package": "assistant",
+        "package_name": "AI customer-service assistant",
+        "builds_on_existing": ""
+      },
+      {
+        "process_name": "Tracking spare-part orders",
+        "why_time_consuming": "Order confirmations usually arrive by email in different formats.",
+        "how_ai_helps": "An email agent extracts delivery dates and drafts status updates for review.",
+        "hours_per_week_min": 1.0,
+        "hours_per_week_max": 2.5,
+        "package": "email_agent",
+        "package_name": "Email agent",
+        "builds_on_existing": ""
+      }
+    ],
+    "pain_point_note": "",
+    "where_to_start": {
+      "process_name": "Booking service appointments by phone",
+      "reason": "The benefit shows in the busy season and setup is light."
+    },
+    "next_step": {
+      "text": "Book the free 20–30 minute AI audit.",
+      "audit_url": "https://www.bizvision.fi/en/ai-audit"
+    },
+    "honest_note": "The assessment is based only on the public website."
+  },
+  "insufficient": null
+}

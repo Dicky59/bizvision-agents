@@ -1,0 +1,18 @@
+{
+  "assessment_id": "0b5e7f3a-6c1d-4e2b-9a8f-2d4c6e8a1b3c",
+  "status": "insufficient",
+  "language": "fi",
+  "error_code": null,
+  "unlocked": false,
+  "preview": null,
+  "report": null,
+  "insufficient": {
+    "kind": "insufficient",
+    "language": "fi",
+    "message": "Sivustolla oli liian vähän tietoa yrityksen toiminnasta, joten emme laatineet raporttia arvailun varassa.",
+    "next_step": {
+      "text": "Varaa maksuton auditointi, niin käydään asia läpi yhdessä.",
+      "audit_url": "https://www.bizvision.fi/ai-audit"
+    }
+  }
+}

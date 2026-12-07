@@ -1,0 +1,76 @@
+{
+  "forbidden": {
+    "status": 403,
+    "body": {
+      "error": {
+        "code": "forbidden"
+      }
+    }
+  },
+  "not_found": {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "not_found"
+      }
+    }
+  },
+  "not_ready": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "not_ready"
+      }
+    }
+  },
+  "invalid_url": {
+    "status": 422,
+    "body": {
+      "error": {
+        "code": "invalid_url"
+      }
+    }
+  },
+  "invalid_request": {
+    "status": 422,
+    "body": {
+      "error": {
+        "code": "invalid_request",
+        "fields": [
+          "email",
+          "contact_consent"
+        ]
+      }
+    }
+  },
+  "rate_limited": {
+    "status": 429,
+    "headers": {
+      "Retry-After": "1800"
+    },
+    "body": {
+      "error": {
+        "code": "rate_limited"
+      }
+    }
+  },
+  "daily_cap": {
+    "status": 429,
+    "headers": {
+      "Retry-After": "3600"
+    },
+    "body": {
+      "error": {
+        "code": "daily_cap"
+      }
+    }
+  },
+  "unavailable": {
+    "status": 503,
+    "body": {
+      "error": {
+        "code": "unavailable"
+      }
+    }
+  }
+}

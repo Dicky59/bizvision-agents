@@ -1,0 +1,27 @@
+{
+  "assessment_id": "0b5e7f3a-6c1d-4e2b-9a8f-2d4c6e8a1b3c",
+  "status": "ready",
+  "language": "fi",
+  "error_code": null,
+  "unlocked": false,
+  "preview": {
+    "title": "Tekoälyautomaation mahdollisuudet — Esimerkki Oy",
+    "company_summary": "Esimerkki Oy on kuvitteellinen pyöräkorjaamo, joka huoltaa ja myy polkupyöriä. Sivuston mukaan asiakkaat ovat pääosin kuluttajia.",
+    "first_opportunity": {
+      "process_name": "Huoltoaikojen sopiminen puhelimessa",
+      "why_time_consuming": "Pienessä pyöräkorjaamossa ajat sovitaan tyypillisesti puhelimessa kesken korjaustyön, ja keväällä soittoja tulee usein paljon.",
+      "how_ai_helps": "Verkkosivun chat-avustaja vastaa yleisimpiin kysymyksiin huollon kestosta ja kerää ajanvarauspyynnöt lomakkeella. Henkilökunta vahvistaa ajat.",
+      "hours_per_week_min": 2.0,
+      "hours_per_week_max": 4.0,
+      "package": "assistant",
+      "package_name": "AI-asiakaspalvelija",
+      "builds_on_existing": ""
+    },
+    "other_titles": [
+      "Varaosatilausten seuranta",
+      "Kuukausittainen myyntikooste"
+    ]
+  },
+  "report": null,
+  "insufficient": null
+}
