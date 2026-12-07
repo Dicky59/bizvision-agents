@@ -115,6 +115,9 @@ class AssessmentConfig(_Strict):
     per_ip: PerIpLimits = PerIpLimits()
     report_retention_days: int = Field(default=90, ge=1, le=3650)
     reminder_delay_days: int = Field(default=3, ge=1, le=30)
+    # off: no reminders go out; due ones wait (still within their window) until it is on again.
+    # Independent of `enabled`, for a problem with mail (ADR-017)
+    reminders_enabled: bool = True
     audit_url: dict[Lang, str]
     packages: list[PackageConfig]
     # the site pages the emailed links open; the token is added as the URL fragment.

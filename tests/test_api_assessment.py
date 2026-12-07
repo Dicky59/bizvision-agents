@@ -275,6 +275,30 @@ async def test_honeypot_looks_like_success_and_stores_nothing(sessionmaker: SM) 
         assert await rows(sessionmaker, t.id) == [] and runner.kicks == 0
 
 
+async def test_honeypot_and_bad_input_use_up_no_limit_and_write_nothing(
+    sessionmaker: SM,
+) -> None:
+    """What the smoke test sends at every deploy must cost the visitor's go nothing."""
+    from api.ratelimit import InMemoryLimiter
+
+    limiter = InMemoryLimiter()
+    runner = FakeRunner()
+    api = ApiDeps(sessionmaker=lambda: sessionmaker, job_runner=lambda: runner, limiter=limiter)
+    per_ip = {"per_hour": 1, "per_day": 1}
+    async with tenant(sessionmaker, per_ip=per_ip, daily_cap=1) as t, client_for(api) as c:
+        for _ in range(20):
+            assert (await create(c, t, fax="x")).status_code == 202
+            bad_url = await create(c, t, url="http://127.0.0.1/")
+            assert (bad_url.status_code, bad_url.json()) == (
+                422,
+                {"error": {"code": "invalid_url"}},
+            )
+            assert (await create(c, t, industry="nope")).status_code == 422
+        assert await rows(sessionmaker, t.id) == [] and runner.kicks == 0
+        assert not [k for k in limiter._hits if k.startswith("assessment-")]
+        assert (await create(c, t)).status_code == 202  # the one real go is still there
+
+
 async def test_origin_disabled_and_missing_secret_are_refused(
     sessionmaker: SM, monkeypatch: pytest.MonkeyPatch
 ) -> None:

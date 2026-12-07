@@ -225,15 +225,37 @@ async def test_at_most_two_jobs_run_and_no_more_than_the_tenant_allows(
     assert crawl.most == most and crawl.calls == 4
 
 
-@pytest.mark.parametrize("off", [{"status": "paused"}, {"enabled": False}])
-async def test_pending_work_of_a_switched_off_tenant_fails(
-    sessionmaker: SM, tenant_id: uuid.UUID, off: dict[str, Any]
+async def test_pending_work_of_a_paused_tenant_fails(
+    sessionmaker: SM, tenant_id: uuid.UUID
 ) -> None:
-    await set_config(sessionmaker, tenant_id, **off)
+    await set_config(sessionmaker, tenant_id, status="paused")
     aid = await add(sessionmaker, tenant_id)
     assert not await runner(sessionmaker, Crawl()).tick()
     done = await row(sessionmaker, tenant_id, aid)
     assert (done.status, done.error_code) == ("failed", "unavailable")
+
+
+async def test_pending_work_of_a_tenant_without_the_block_fails(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    data = config().model_dump(mode="json")
+    data.pop("assessment")
+    async with sessionmaker() as s, s.begin():
+        await s.execute(update(Tenant).where(Tenant.id == tenant_id).values(config=data))
+    aid = await add(sessionmaker, tenant_id)
+    assert not await runner(sessionmaker, Crawl()).tick()
+    assert (await row(sessionmaker, tenant_id, aid)).status == "failed"
+
+
+async def test_switching_the_assessment_off_lets_created_work_finish(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    """`enabled: false` stops creation in the API only (ADR-017)."""
+    await set_config(sessionmaker, tenant_id, enabled=False)
+    aid = await add(sessionmaker, tenant_id)
+    await settle(runner(sessionmaker, Crawl()))
+    done = await row(sessionmaker, tenant_id, aid)
+    assert (done.status, done.attempts) == ("insufficient", 1)
 
 
 async def test_a_long_stage_keeps_beating(

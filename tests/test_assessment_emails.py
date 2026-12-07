@@ -13,10 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from api.deps import ApiDeps
 from core.assessments import emails, tokens
 from core.assessments import repository as repo
+from core.db.models import Tenant
 from core.leads import repository as lead_repo
 from core.leads.service import notify_pending
 from core.notify.sender import EmailMessage, ResendSender, SendResult
 from core.tenants.config import AssessmentConfig, TenantConfig
+from core.tenants.service import clear_cache
 from tests.api_helpers import api_tenant, client_for
 from tests.assessment_helpers import assessment_block, config
 from tests.test_api_assessment import (
@@ -24,6 +26,7 @@ from tests.test_api_assessment import (
     SECRET,
     FakeRunner,
     create,
+    deps,
     finish,
     secret,  # noqa: F401  (autouse fixture: sets the token secret)
     tenant,
@@ -229,6 +232,76 @@ async def test_unlock_sends_both_mails_once(sessionmaker: SM) -> None:
     assert sorted(m.to for m in outbox.messages) == ["info@test.example.com", "testi@example.com"]
 
 
+async def switch(sm: SM, tid: uuid.UUID, **assessment: object) -> None:
+    """Store the tenant's assessment block with these changes, as `bv tenants create` would."""
+    async with sm() as s, s.begin():
+        row = await s.get(Tenant, tid)
+        assert row is not None
+        data = dict(row.config)
+        if assessment.get("absent"):
+            data.pop("assessment")
+        else:
+            data["assessment"] = dict(data["assessment"]) | assessment
+        TenantConfig.model_validate(data)
+        row.config = data
+    clear_cache()
+
+
+async def test_switching_off_stops_only_new_assessments(sessionmaker: SM) -> None:
+    """A visitor whose job ran when the switch flipped still gets everything (ADR-017)."""
+    outbox = Outbox()
+    api = ApiDeps(
+        sessionmaker=lambda: sessionmaker,
+        job_runner=lambda: FakeRunner(),
+        sender=lambda: outbox,
+        notify_backoff=(0.0,),
+    )
+    async with tenant(sessionmaker) as t, client_for(api) as c:
+        made = (await create(c, t)).json()
+        aid, token = made["assessment_id"], made["token"]
+        await switch(sessionmaker, t.id, enabled=False)
+        assert (await create(c, t)).status_code == 403
+
+        one = f"/v1/assessment/{t.slug}/{aid}"
+        assert (await c.get(one, headers=with_token(token))).json()["status"] == "pending"
+        await finish(sessionmaker, t.id, aid)
+        preview = await c.get(f"/v1/assessment/{t.slug}/report", headers=with_token(token))
+        assert preview.status_code == 200 and preview.json()["preview"] is not None
+        opened = await c.post(f"{one}/unlock", json=PERSON, headers=with_token(token))
+        assert opened.status_code == 200 and opened.json()["report"] is not None
+        assert sorted(m.to for m in outbox.messages) == [
+            "info@test.example.com",
+            "testi@example.com",
+        ]
+        emailed = tokens.derive(SECRET, uuid.UUID(aid), "email")
+        report = await c.get(f"/v1/assessment/{t.slug}/report", headers=with_token(emailed))
+        assert report.status_code == 200 and report.json()["report"] is not None
+        unsubscribe = tokens.derive(SECRET, uuid.UUID(aid), "unsubscribe")
+        async with sessionmaker() as s, s.begin():
+            row = await repo.get_assessment(s, t.id, uuid.UUID(aid))
+            assert row is not None
+            row.unsubscribe_token_hash = tokens.token_hash(unsubscribe)
+        out = await c.post(f"/v1/assessment/{t.slug}/unsubscribe", headers=with_token(unsubscribe))
+        assert out.status_code == 204
+
+
+async def test_without_the_block_only_unsubscribe_answers_and_says_not_found(
+    sessionmaker: SM,
+) -> None:
+    async with tenant(sessionmaker) as t, client_for(deps(sessionmaker)) as c:
+        made = (await create(c, t)).json()
+        aid, token = made["assessment_id"], made["token"]
+        await finish(sessionmaker, t.id, aid)
+        await switch(sessionmaker, t.id, absent=True)
+        base = f"/v1/assessment/{t.slug}"
+        h = with_token(token)
+        assert (await create(c, t)).status_code == 403
+        assert (await c.get(f"{base}/{aid}", headers=h)).status_code == 403
+        assert (await c.get(f"{base}/report", headers=h)).status_code == 403
+        assert (await c.post(f"{base}/{aid}/unlock", json=PERSON, headers=h)).status_code == 403
+        assert (await c.post(f"{base}/unsubscribe", headers=h)).status_code == 404
+
+
 async def test_unlock_succeeds_when_mail_is_down(sessionmaker: SM) -> None:
     api = ApiDeps(
         sessionmaker=lambda: sessionmaker,
@@ -332,6 +405,31 @@ async def test_the_reminder_is_fixed_text_with_its_three_links_and_goes_once(
     assert "https://a.test/fi" in mail.text and "Tämä on ainoa muistutus" in mail.text
     assert mail.reply_to == "a@t.fi" and mail.idempotency_key == f"reminder/{aid}"
     assert not [s for s in ("NIMI", "LOMAKETEKSTI", "sivu.test") if s in mail.text]
+
+
+async def test_reminders_switched_off_wait_and_go_when_switched_on(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    aid = await reminder_ready(sessionmaker, tenant_id)
+    outbox = Outbox()
+    off = await emails.send_due_reminders(
+        sessionmaker, outbox, tenant_id, config(reminders_enabled=False), backoff=()
+    )
+    assert (off.sent, off.failed, off.skipped) == (0, 0, 0) and outbox.messages == []
+    async with sessionmaker() as s:
+        row = await repo.get_assessment(s, tenant_id, aid)
+        assert row is not None and row.reminder_claimed_at is None
+    assert await remind(sessionmaker, tenant_id, outbox) == (1, 0, 0)
+
+
+async def test_reminders_still_go_while_new_assessments_are_switched_off(
+    sessionmaker: SM, tenant_id: uuid.UUID
+) -> None:
+    await reminder_ready(sessionmaker, tenant_id)
+    res = await emails.send_due_reminders(
+        sessionmaker, Outbox(), tenant_id, config(enabled=False), backoff=()
+    )
+    assert res.sent == 1
 
 
 @pytest.mark.parametrize(

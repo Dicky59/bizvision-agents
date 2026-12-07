@@ -162,7 +162,9 @@ class InProcessRunner:
         if config is None:
             return 0  # left waiting; a corrected config is picked up at the next kick or start
         settings = config.assessment
-        if tenant.status != "active" or settings is None or not settings.enabled:
+        # `enabled: false` only stops new assessments (in the API): what was created before the
+        # switch still runs, so the visitor can unlock it (ADR-017)
+        if tenant.status != "active" or settings is None:
             async with self._sm() as s, s.begin():
                 await repo.fail_pending(s, tenant.id, now=now)
         else:

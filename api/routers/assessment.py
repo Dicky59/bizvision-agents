@@ -143,9 +143,19 @@ def _view(row: Assessment) -> AssessmentView:
     return view
 
 
-def _settings(tenant: ResolvedTenant) -> AssessmentConfig:
+def _configured(tenant: ResolvedTenant) -> AssessmentConfig:
+    """The tenant has the assessment at all. Existing assessments keep working through this
+    while `enabled` is off: status, preview, unlock and report (owner, A6, ADR-017)."""
     settings = tenant.config.assessment
-    if settings is None or not settings.enabled:
+    if settings is None:
+        raise forbidden()
+    return settings
+
+
+def _accepting(tenant: ResolvedTenant) -> AssessmentConfig:
+    """New assessments: `enabled: false` is the switch that stops them, and only them."""
+    settings = _configured(tenant)
+    if not settings.enabled:
         raise forbidden()
     return settings
 
@@ -211,7 +221,7 @@ async def create(
     deps: Deps,
     session: Session,
 ) -> Created:
-    settings = _settings(tenant)
+    settings = _accepting(tenant)
     if body.fax:  # bot: looks like a success, stores and runs nothing
         return Created(assessment_id=uuid.uuid4(), token=secrets.token_urlsafe(32))
     try:
@@ -268,7 +278,7 @@ async def report(
     slug: str, tenant: PublicTenant, session: Session, token: Token = None
 ) -> Response:
     """Token-only lookup, for the page opened from a link."""
-    _settings(tenant)
+    _configured(tenant)
     return await _show(session, tenant, await _row(session, tenant, token))
 
 
@@ -281,7 +291,7 @@ async def status(
     session: Session,
     token: Token = None,
 ) -> Response:
-    _settings(tenant)
+    _configured(tenant)
     found = await _row(session, tenant, token, assessment_id)
     if found[0].status == "pending" and (runner := deps.job_runner()) is not None:
         runner.kick()  # in case the first kick never reached the worker
@@ -313,7 +323,7 @@ async def unlock(
     session: Session,
     token: Token = None,
 ) -> Response:
-    settings = _settings(tenant)
+    settings = _configured(tenant)
     secret = _secret()
     _limit(deps, request, tenant, "unlock", settings)
     row, _, now = await _row(session, tenant, token, assessment_id)

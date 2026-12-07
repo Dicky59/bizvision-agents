@@ -214,6 +214,9 @@ async def send_due_reminders(
 ) -> Sent:
     if cfg.assessment is None:
         return Sent(0, 0, 0)
+    if not cfg.assessment.reminders_enabled:
+        log.info("reminders off tenant=%s", tenant_id)
+        return Sent(0, 0, 0)
     delay = timedelta(days=cfg.assessment.reminder_delay_days)
     async with sessionmaker() as s:
         now = (await s.execute(select(func.clock_timestamp()))).scalar_one()
