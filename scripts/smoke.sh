@@ -4,7 +4,12 @@
 #   read -rs ADMIN_API_KEY && export ADMIN_API_KEY      # prod key; never echoed or logged
 #   scripts/smoke.sh                  # all checks (the chat check costs a fraction of a cent)
 #   SKIP_CHAT=1 scripts/smoke.sh      # without calling the LLM
+#   ASSESSMENT=on scripts/smoke.sh    # also the assessment, in the state the tenant is in:
+#                                     #   absent (no stored block), off (enabled: false), on
 #
+# The assessment checks cost nothing and use up nothing: a bogus token, a honeypot create and a
+# bad URL are answered before the per-IP limit and the daily cap, and store no rows (tested in
+# tests/test_api_assessment.py). No real assessment is created and nothing is unlocked.
 # Exits non-zero if any check fails. Does NOT submit a lead (do that by hand in the real widget).
 set -uo pipefail
 
@@ -62,6 +67,36 @@ if [ -z "${SKIP_CHAT:-}" ]; then
   rm -f "$out"
 else
   echo "skip chat (SKIP_CHAT set)"
+fi
+
+if [ -n "${ASSESSMENT:-}" ]; then
+  echo "Assessment ($ASSESSMENT)"
+  A="$BASE/v1/assessment/$TENANT"
+  bogus="smoke-not-a-token"
+  case "$ASSESSMENT" in
+    absent) want_create=403; want_lookup=403 ;;
+    off) want_create=403; want_lookup=404 ;;
+    on) want_create=202; want_lookup=404 ;;
+    *) bad "ASSESSMENT must be absent, off or on"; want_create=x; want_lookup=x ;;
+  esac
+  pre="$(curl -s -D - -o /dev/null -X OPTIONS "$A" -H "Origin: $GOOD_ORIGIN" \
+    -H 'Access-Control-Request-Method: POST' \
+    -H 'Access-Control-Request-Headers: content-type, x-assessment-token')"
+  echo "$pre" | head -n1 | grep -q 204 && ok "preflight 204" || bad "preflight not 204"
+  echo "$pre" | grep -qi '^access-control-allow-headers:.*x-assessment-token' \
+    && ok "preflight allows X-Assessment-Token" || bad "preflight does not allow X-Assessment-Token"
+  tok=(-H "Origin: $GOOD_ORIGIN" -H "X-Assessment-Token: $bogus")
+  expect "report lookup with a bogus token" "$want_lookup" "$(code "${tok[@]}" "$A/report")"
+  expect "unsubscribe with a bogus token" 404 "$(code -X POST "${tok[@]}" "$A/unsubscribe")"
+  post=(-X POST "$A" -H "Origin: $GOOD_ORIGIN" -H 'Content-Type: application/json')
+  form='"industry":"consulting","company_size":"1-4","language":"fi"'
+  # the honeypot: answered like a success, stores and runs nothing
+  expect "create (honeypot)" "$want_create" \
+    "$(code "${post[@]}" -d "{\"url\":\"example.com\",$form,\"fax\":\"smoke\"}")"
+  if [ "$ASSESSMENT" = on ]; then
+    body="$(curl -s "${post[@]}" -d "{\"url\":\"http://127.0.0.1/\",$form}")"
+    expect "create with a bad URL" '{"error":{"code":"invalid_url"}}' "$body"
+  fi
 fi
 
 echo

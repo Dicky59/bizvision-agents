@@ -167,3 +167,12 @@ def test_deploy_replaces_the_api_before_it_waits_for_the_worker() -> None:
     ups = [c for c in commands if c.startswith("$C up")]
     assert ups[:2] == ["$C up -d --no-deps api", "$C up -d --remove-orphans"]
     assert not [c for c in commands if re.search(r"\s(-t|--timeout)[\s=]\d", c)]
+
+
+def test_the_smoke_test_never_creates_or_unlocks_a_real_assessment() -> None:
+    """Every create it sends is a honeypot or a refused URL; it never unlocks."""
+    smoke = (ROOT / "scripts" / "smoke.sh").read_text(encoding="utf-8")
+    creates = [line for line in smoke.splitlines() if '"${post[@]}"' in line]
+    assert len(creates) == 2
+    assert all(r"\"fax\":" in line or "127.0.0.1" in line for line in creates)
+    assert "/unlock" not in smoke
