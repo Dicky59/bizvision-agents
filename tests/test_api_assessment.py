@@ -327,6 +327,20 @@ async def test_per_ip_limit_and_budget(sessionmaker: SM) -> None:
         assert await rows(sessionmaker, spent.id) == []
 
 
+async def test_the_limit_holds_per_address_and_its_keys_hold_no_address(
+    sessionmaker: SM,
+) -> None:
+    from api.ratelimit import InMemoryLimiter
+
+    limiter = InMemoryLimiter()
+    api = ApiDeps(sessionmaker=lambda: sessionmaker, job_runner=FakeRunner, limiter=limiter)
+    async with tenant(sessionmaker, per_ip={"per_hour": 2, "per_day": 10}) as t:
+        async with client_for(api) as c:
+            assert [(await create(c, t)).status_code for _ in range(3)] == [202, 202, 429]
+    keys = [k for k in limiter._hits if k.startswith("assessment-")]
+    assert keys and not [k for k in keys if "203.0.113.9" in k]
+
+
 async def test_daily_cap_counts_failed_ones_and_holds_against_parallel_requests(
     sessionmaker: SM,
 ) -> None:

@@ -18,7 +18,7 @@ from agents.assessment.jobs import InProcessRunner, JobRunner
 from agents.assistant.factory import make_chat_service
 from agents.assistant.service import ChatService
 from api.errors import ApiError, forbidden
-from api.ratelimit import InMemoryLimiter, RateLimiter, client_ip
+from api.ratelimit import InMemoryLimiter, RateLimiter, client_ip, ip_key
 from core.config import get_settings
 from core.db.session import get_sessionmaker
 from core.embeddings.client import EmbeddingClient
@@ -187,4 +187,5 @@ PublicTenant = Annotated[ResolvedTenant, Depends(public_tenant)]
 
 
 def ip_of(request: Request, deps: ApiDeps) -> str:
-    return client_ip(request, deps.trusted_proxy_count())
+    """The client, for rate-limit keys: a keyed hash, never the address itself (ADR-017)."""
+    return ip_key(client_ip(request, deps.trusted_proxy_count()))

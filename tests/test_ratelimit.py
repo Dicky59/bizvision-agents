@@ -1,8 +1,10 @@
+import hashlib
+
 import pytest
 from starlette.requests import Request
 
 from api.errors import ApiError
-from api.ratelimit import InMemoryLimiter, client_ip, enforce
+from api.ratelimit import PRUNE_EVERY_S, InMemoryLimiter, client_ip, enforce, ip_key
 
 
 class Clock:
@@ -75,3 +77,21 @@ def test_client_ip_uses_rightmost_trusted_entry() -> None:
 def test_client_ip_falls_back_to_peer_when_header_short() -> None:
     assert client_ip(_request("10.0.0.1", None), 1) == "10.0.0.1"
     assert client_ip(_request("10.0.0.1", "1.1.1.1"), 2) == "10.0.0.1"
+
+
+def test_ip_key_is_a_keyed_hash_not_the_address() -> None:
+    ip = "198.51.100.7"
+    key = ip_key(ip)
+    assert key == ip_key(ip) and key != ip_key("198.51.100.8")
+    assert ip not in key
+    # not a plain hash, which anyone could reverse by trying every IPv4 address
+    assert key not in hashlib.sha256(ip.encode()).hexdigest()
+
+
+def test_idle_keys_are_pruned_as_the_limiter_is_used() -> None:
+    clock = Clock()
+    lim = InMemoryLimiter(clock)
+    lim.hit("old", 5, 60)
+    clock.t += 86400 + PRUNE_EVERY_S
+    lim.hit("new", 5, 60)
+    assert "old" not in lim._hits and "new" in lim._hits

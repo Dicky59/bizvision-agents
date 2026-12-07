@@ -226,6 +226,9 @@ async def test_client_addresses_are_never_logged(
                 (await c.post(url, json=body(""), headers=headers)).status_code,
                 (await c.post(url, json=body(), headers={**headers, "Origin": "x"})).status_code,
             ]
+        used = deps.limiter
+        assert isinstance(used, InMemoryLimiter) and used._hits
+        assert not [k for k in used._hits if peer in k or forwarded in k]
         deps.limiter = RejectAll()  # the rate-limit rejection path
         async with client_for(deps) as c:
             last = await c.post(url, json=body(), headers=headers)
