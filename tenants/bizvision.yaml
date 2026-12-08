@@ -41,7 +41,7 @@ handoff:
   privacy_notice_url:
     fi: https://www.bizvision.fi/tietosuoja
     en: https://www.bizvision.fi/en/privacy
-  privacy_notice_version: "2026-11"
+  privacy_notice_version: "2026-12"
   include_transcript: true
   lead_retention_days: 365
 

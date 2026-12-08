@@ -285,6 +285,11 @@ All assessment pages:
    assessment", which clears `bv:assessment:flow`.
 7. **On load**, if `bv:assessment:flow` exists, resume: call status and continue from that
    state (polling, preview or report). A `404` clears it and shows the form.
+8. **After a `ready` result** too, locked and unlocked, offer the same "Tee uusi kartoitus" /
+   "Start a new assessment" control as a secondary button at the end: below the unlock form
+   (locked) or after the report's next step (unlocked). It clears `bv:assessment:flow` and
+   shows the empty form, so a visitor can assess a second site in the same tab. On the report
+   page (§4.2) the same control is a link to `/kartoitus` (en `/en/assessment`).
 
 ### 4.2 Report page `/kartoitus/raportti#<token>`
 The emailed links point here, as does a link from the flow if you add one.
