@@ -28,7 +28,7 @@ test("real Finnish and English questions answer with citations", async ({ page }
   console.log("FI answer:", (await first.locator(".body").innerText()).slice(0, 1200));
   expect(stray).not.toMatch(/\[\d+(,\s*\d+)*\]/);
 
-  await page.locator("#bv-input").fill("What does the free audit include?");
+  await page.locator("#bv-input").fill("What does the free AI audit include?");
   await page.locator("#bv-input").press("Enter");
   const second = page.locator(".msg-bot").last();
   await expect(second.locator(".body")).not.toBeEmpty({ timeout: 60_000 });
