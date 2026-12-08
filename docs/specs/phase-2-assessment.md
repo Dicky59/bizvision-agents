@@ -246,8 +246,12 @@ Scoring per report:
   through Caddy before the worker step, recreate caddy only when its Caddyfile changed,
   `WORKER_PAUSE` for the busy-worker test. Runbook step 1 rewritten.
 - **Site wording approved** by the owner (2026-12-07), in the contract.
-- **Before launch step 5 (linking the CTAs), a chat commit:** the chat side still says "ilmainen auditointi" / "the free audit" (`faq/bizvision.yaml`, the starter questions in `tenants/bizvision.yaml`, `evals/bizvision.yaml`, `widget/e2e/live.spec.ts`); the assessment pages say "maksuton tekoälyauditointi" / "the free AI audit". Align them (re-ingest the FAQ, rerun the chat evals).
-- **Next:** the site session implements `docs/a6-api-contract.md`; the owner resolves the privacy draft's TODOs and publishes; then the launch runbook. Bump `handoff.privacy_notice_version` to `"2026-12"` once the notice is live.
+- **Audit wording aligned** (2026-12-08, `db36cd6`): the chat side says "maksuton tekoälyauditointi" / "the free AI audit" (FAQ, starter questions, chat evals, widget e2e test). Takes effect in production after the FAQ re-import and `tenants create`. `faq/bizvision-pending.yaml` still has the old wording; left as is for now (not imported in production).
+- **Site live with the assessment pages** (2026-12-08, site PR #3; `/kartoitus` answers 403 "not available" while the assessment is off). Privacy notice `2026-12` published; `handoff.privacy_notice_version` bumped in `512bbe9`.
+- **Before launch step 5 (linking the CTAs), two chat changes, each with a chat eval run (`bv evals run bizvision`):**
+  - (a) **A FAQ entry about the automated assessment**, fi and en: `/kartoitus` (en `/en/assessment`), what it does, and how it differs from the free AI audit. Add eval cases for it.
+  - (b) **The query-rewrite example in `agents/assistant/prompts/understand.md`** (line 27) rewrites an audit price question to "maksuton kartoitus free audit ...". "Kartoitus" now names the assessment tool, so the rewrite can pull the assessment into an audit answer. Reword the example (rule 4: check it against the case files).
+- **Next:** the launch runbook.
 
 ### State
 - **A3 closed** (gate met, ADR-013). Frozen at tag `a3-freeze`.
