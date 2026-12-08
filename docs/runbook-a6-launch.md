@@ -63,6 +63,26 @@ Run by the owner, deploying `83dd5cf`.
 4. Step 1 below is rewritten accordingly. The busy-worker test is repeated at the next deploy
    (the privacy-notice version bump).
 
+## Result of the run (2026-12-08, step 1 repeated)
+
+Run by the owner, deploying `132bbf9` with `WORKER_PAUSE=20`.
+
+- Deploy: `waiting for the api through caddy… ok`; `new_job` sent during the pause; `worker step
+  took 29 s`; the job `ready`, attempts 1, EUR 0.109 (2 calls). `caddy: Caddyfile unchanged, not
+  restarted` (caddy up 27 h).
+- **Busy-worker check (A4 runbook step 9): passed, closed.**
+- Watch loop (every 0.5 s): one run of 502s, about 9 s (18:16:16.7–18:16:25.1), during the api
+  container recreate. That is the single-replica api restart: no gap at the worker step and none
+  from caddy. Accepted for now; zero-downtime api replacement is a backlog item (spec §13).
+- `ps` healthy, alembic 0010, `ASSESSMENT=absent` smoke passed. `deploytest` deleted (nine-table
+  check 0, `new_job` 403 afterwards).
+- Server, after the deploy: `bv faq import bizvision faq/bizvision.yaml`: 4 new, 4 updated,
+  12 unchanged, 4 removed, 0 errors. `bv tenants create bizvision --config
+  tenants/bizvision.yaml` stored: the `assessment` block is now present with `enabled: false`,
+  privacy notice `2026-12`, the new starter questions. Chat evals 33/33, injection 6/6,
+  EUR 0.011. `ASSESSMENT=off` smoke passed.
+- **Next:** step 2 (enable).
+
 ## 0. Before you start
 
 - [ ] The site pages are deployed on Vercel and reachable by URL, **not linked** from
@@ -132,7 +152,9 @@ See: `previous: <PREV>`, the migrations note only if the deploy has one, `waitin
 become healthy… ok`, `waiting for the api through caddy… ok`, then `replacing the worker (…)`
 and **`worker step took N s` with N well over 2** (the old worker finished the job first; an
 idle worker takes 1–2 s). `caddy: Caddyfile unchanged, not restarted` (unless the deploy changes
-the Caddyfile), `deployed.` The watch loop shows **no** non-200 line. Then `jobs_now` until the
+the Caddyfile), `deployed.` The watch loop shows **one** run of `502` lasting about 9 s while
+the api container is recreated (single replica; before `waiting for api to become healthy… ok`),
+and no other non-200 line: none at the worker step or at the end. Then `jobs_now` until the
 newest job is `ready` with `"attempts":1`. If N is 1–2 s, or `new_job` did not answer 202, the
 test proved nothing: say so in the report.
 

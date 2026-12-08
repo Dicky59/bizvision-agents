@@ -251,7 +251,8 @@ Scoring per report:
 - **Before launch step 5 (linking the CTAs), two chat changes, each with a chat eval run (`bv evals run bizvision`):**
   - (a) **A FAQ entry about the automated assessment**, fi and en: `/kartoitus` (en `/en/assessment`), what it does, and how it differs from the free AI audit. Add eval cases for it.
   - (b) **The query-rewrite example in `agents/assistant/prompts/understand.md`** (line 27) rewrites an audit price question to "maksuton kartoitus free audit ...". "Kartoitus" now names the assessment tool, so the rewrite can pull the assessment into an audit answer. Reword the example (rule 4: check it against the case files).
-- **Next:** the launch runbook.
+- **Deployed `132bbf9`** (2026-12-08, `WORKER_PAUSE=20`): busy-worker check passed (worker step 29 s, job ready, attempts 1). FAQ re-imported (4 new, 4 updated, 12 unchanged, 4 removed, 0 errors); `tenants create` stored the `assessment` block (`enabled: false`), privacy notice `2026-12` and the new starter questions. Chat evals 33/33, injection 6/6. A ~9 s run of 502s during the api recreate (item 15). Details in `docs/runbook-a6-launch.md`.
+- **Next:** launch step 2 (enable).
 
 ### State
 - **A3 closed** (gate met, ADR-013). Frozen at tag `a3-freeze`.
@@ -261,7 +262,7 @@ Scoring per report:
 
 ### Open items
 1. **Names check: built** (2026-12-05, `agents/assessment/names.py`, ADR-014). Not yet seen in a real run. It misses names that are not on the given-name list, in no `first.last@` address and next to no job title.
-2. **Early backend deploy: done** (2026-12-06, `docs/runbook-a4-deploy.md`, commit `0e3fc5d`). The worker split, graceful shutdown (6b), stale-job recovery (6c) and API-to-worker calls all behaved as designed; details and the Neon password incident (rotated) are in the runbook. The assessment stays disabled for `bizvision`; migrations are at 0010 in production. The deploy-while-busy check is still open: tried 2026-12-07 (A6 launch step 1), not achieved (the job got a 502 and the worker was replaced idle). Repeat at the next deploy (the privacy-notice version bump) with `WORKER_PAUSE`.
+2. **Early backend deploy: done** (2026-12-06, `docs/runbook-a4-deploy.md`, commit `0e3fc5d`). The worker split, graceful shutdown (6b), stale-job recovery (6c) and API-to-worker calls all behaved as designed; details and the Neon password incident (rotated) are in the runbook. The assessment stays disabled for `bizvision`; migrations are at 0010 in production. The deploy-while-busy check: tried 2026-12-07 (A6 launch step 1), not achieved (the job got a 502 and the worker was replaced idle); **passed 2026-12-08** with `WORKER_PAUSE=20` (deploy of `132bbf9`, worker step 29 s, the job ready with attempts 1). Closed.
 3. **A5:** plan approved 2026-12-05 (ADR-015). A5.1 and A5.2 done. The site pages `/kartoitus/raportti`, `/kartoitus/lopeta` and their English pages are A6.
 4. **Final 3-site check before A6** (settled by the owner, 2026-12-05):
    - Three new sites the owner picks before A6, unseen by any tuning: independent SMEs in industries we cover, one of them with a product catalogue (tests the catalogue rule).
@@ -279,6 +280,7 @@ Scoring per report:
 12. **Widget `npm audit`** (2026-12-06): 2 findings, dev dependencies only (`eslint`, `typescript-eslint`, `lighthouse`), none in `widget.js`. `npm audit fix` is optional.
 13. **Runbook step 1** could be a script that prompts for the Neon string itself (owner's suggestion after the password incident). Not built.
 14. ~~**Evidence URLs and person names.**~~ Closed 2026-12-06 (ADR-016): visitors get no evidence URLs, so a name in a page address cannot reach them; model-written addresses without a scheme are stripped too. The stored report and the admin listing keep the URLs.
+15. **Backlog: zero-downtime api replacement.** Each deploy gives about 9 s of 502 from Caddy while the single api container is recreated (measured 2026-12-08). Start the new api and wait for it to be healthy before stopping the old one. Accepted for now.
 
 ### Rules that keep applying
 - **The repository is public.** Before any push, scan all unpushed commits (diffs and messages) for eval company names and domains. Vendor names are fine. Push only after the owner confirms.
