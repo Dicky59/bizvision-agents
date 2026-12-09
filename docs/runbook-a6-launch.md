@@ -107,6 +107,29 @@ Run by the owner on the live pages, reminder box unticked.
   multipart/alternative`, `X-MS-Exchange-Organization-SCL: 1` (it was 5 with the text-only mail,
   same authentication results).
 - **Step 3 is closed:** mail-tester 10/10, Gmail Primary, Yahoo Inbox, Outlook Inbox.
+
+### Step 4, first real end-to-end run (2026-12-09)
+
+- **English flow with reminder consent** on `pekka.laine@bizvision.fi` worked end to end. The
+  report email arrived in the Fastmail inbox as HTML, and its link and F5 both showed the report.
+  The lead notification at `info@` read "Reminder email allowed: yes" and named privacy notice
+  `2026-12`.
+- **Usage:** 8 assessments this month, EUR 0.83 in total.
+- **`email_link_opened_at` looked broken and is not** (investigated 2026-12-09, closed). The
+  report email carries the email token and the lead notification carries the view token, as
+  designed (checked by hash on b33aad41 and 61d4797a). Opening the emailed link records the
+  open: seen for Yahoo (776a31d6), Gmail in incognito (7d4b86ea), Outlook mobile (c5925184) and
+  Outlook web in a normal window (61d4797a, 2 minutes after the click; DevTools showed one
+  `GET /report` 200 with the fragment's token). The rows still null were mails whose link was
+  never clicked, and b33aad41, whose report was most likely opened from the lead notification's
+  view-token link.
+- **For the runbook: only clicking the emailed link counts as opened.** Opening the mail does not
+  (no tracking pixel, by design), and the lead notification's link never does. Test a reminder
+  by clicking the link in the report email, not by opening the report some other way.
+- A test now takes the token from the rendered mails (text and HTML part) and checks both
+  outcomes through `GET /report`.
+- **Open:** the reminder for b33aad41 is due around 12.12. Checking it closes step 4.
+
 - **Backlog:** DMARC from `p=none` to `p=quarantine` after two weeks of clean aggregate reports
   (spec §13).
 
