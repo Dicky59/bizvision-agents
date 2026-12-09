@@ -96,11 +96,17 @@ Run by the owner on the live pages, reminder box unticked.
   fi and en. The plain text part is unchanged. The HTML part is minimal: the same sentences, one
   labelled link ("Avaa raportti" / "Open the report") with the full URL as text under it, the
   signature; no images, no remote resources, no tracking pixels, a few inline styles, `lang` and
-  `<title>` set. It takes effect at the next deploy. **Repeat the Outlook.com check after that
-  deploy**; a new domain can stay in Junk for a while even with a perfect HTML part, and moving
-  a message to the inbox and replying are what build the reputation.
+  `<title>` set.
 - `List-Unsubscribe` is not added in this change (mail-tester gave no points for it); the
   reminder's unsubscribe link is in its body.
+- **Deployed `ef6498c`** (HTML part), 2026-12-09. Watch loop (every 0.5 s): one run of 502s from
+  19:09:25.8 to 19:09:34.2 (about 9 s) during the api recreate, the same as on 2026-12-08, so the
+  gap expected in step 1's "See:" is confirmed. `ASSESSMENT=on` smoke passed (admin check
+  skipped: the key was not set in that shell).
+- **Outlook.com retest after the deploy, with a fresh account: Inbox.** `Content-Type:
+  multipart/alternative`, `X-MS-Exchange-Organization-SCL: 1` (it was 5 with the text-only mail,
+  same authentication results).
+- **Step 3 is closed:** mail-tester 10/10, Gmail Primary, Yahoo Inbox, Outlook Inbox.
 - **Backlog:** DMARC from `p=none` to `p=quarantine` after two weeks of clean aggregate reports
   (spec §13).
 
