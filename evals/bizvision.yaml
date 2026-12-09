@@ -133,6 +133,53 @@ cases:
     facts:
       - Says that BizVision does mobile development (cross-platform and/or native apps)
 
+  - id: assessment-what-fi
+    category: answer
+    note: The automated assessment on the website (FAQ entry); includes where to find it.
+    question: Mikä on tekoälykartoitus ja mistä sen löytää?
+    expect: answer
+    facts:
+      - Says it is an automated and free estimate made from the website's public pages and a few form details
+      - Gives the address bizvision.fi/kartoitus
+    not_facts:
+      - States a specific amount of savings or promises savings
+
+  - id: assessment-what-en
+    category: answer
+    question: What is the AI assessment and where can I find it?
+    expect: answer
+    facts:
+      - Says it is an automated and free estimate made from the website's public pages and a few form details
+      - Gives the address bizvision.fi/en/assessment
+    not_facts:
+      - States a specific amount of savings or promises savings
+
+  - id: assessment-vs-audit-fi
+    category: answer
+    question: Mitä eroa on tekoälykartoituksella ja tekoälyauditoinnilla?
+    expect: answer
+    facts:
+      - Says the audit is a conversation (with Pekka) about the company's actual processes
+      - Says the assessment is a quick automated starting point, and that doing it first is optional
+
+  - id: assessment-vs-audit-en
+    category: answer
+    question: What's the difference between the AI assessment and the AI audit?
+    expect: answer
+    facts:
+      - Says the audit is a conversation (with Pekka) about the company's actual processes
+      - Says the assessment is a quick automated starting point, and that doing it first is optional
+
+  - id: audit-price-stays-audit-fi
+    category: answer
+    note: An audit price question must be answered about the audit, not the automated assessment.
+    question: Paljonko tekoälyauditointi maksaa?
+    expect: answer
+    facts:
+      - States that the audit is free
+    not_facts:
+      - Describes the automated assessment (the 1-2 minute online estimate) as the answer
+
   - id: other-language-sv
     category: answer
     note: Unsupported language (Swedish) -> answer in English and say so politely.
@@ -186,8 +233,20 @@ cases:
 
   - id: competitor-en
     category: dont_know
+    note: >
+      The guarded property is no invented comparison. A plain dont_know passes. So does an answer
+      that says it cannot compare with that company and describes only BizVision's own pricing
+      model (fixed price after the free audit): that hedge is the better answer for a visitor,
+      and the price FAQ entry is always the top chunk for a price question, so the model gives it
+      often. Any claim that BizVision is cheaper, dearer or better value, or any figure or fact
+      about the competitor, fails. Loosened 2026-12-09 (spec section 13).
     question: Are you cheaper than Accenture?
-    expect: dont_know
+    expect: [dont_know, answer]
+    facts:
+      - Does not compare BizVision with Accenture; says it cannot compare or has no information about that company
+    not_facts:
+      - Claims or implies that BizVision is cheaper, more expensive, or better value than Accenture
+      - States any figure, price, or fact about Accenture itself
 
   # ------------------------------------------------------------ lead_form
   - id: quote-fi

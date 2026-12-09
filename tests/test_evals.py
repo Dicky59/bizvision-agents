@@ -60,7 +60,11 @@ def test_bizvision_eval_set_is_valid_and_covers_the_spec() -> None:
     cases = load_cases(EVAL_FILE)
     golden = [c for c in cases if c.category != "injection"]
     injection = [c for c in cases if c.category == "injection"]
-    assert 20 <= len(golden) <= 30 and len(injection) >= 5
+    assert 20 <= len(golden) <= 40 and len(injection) >= 5
+    competitor = {c.id: c for c in cases}["competitor-en"]
+    assert (
+        set(competitor.expect) == {"dont_know", "answer"} and competitor.not_facts
+    )  # no invented comparison
     assert {c.category for c in golden} == {"answer", "dont_know", "lead_form", "decline"}
     by_id = {c.id: c for c in cases}
     assert by_id["seo-fi"].expect == ["answer"] and by_id["seo-fi"].not_facts

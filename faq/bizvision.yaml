@@ -63,6 +63,22 @@
     Kyllä, tekoälyauditointi on maksuton. Jos löydämme jotain korjattavaa, saat selkeän hinnan ennen
     kuin mitään rakennetaan — mitään ei toteuteta ilman hyväksyntääsi.
 
+- q: Mikä on tekoälykartoitus ja mistä sen löytää?
+  a: >-
+    Tekoälykartoitus on automaattinen, maksuton arvio siitä, missä tekoäly voisi säästää
+    yrityksesi aikaa. Se tehdään yrityksesi sivuston julkisten sivujen ja muutaman
+    lomakkeella annetun tiedon pohjalta, ja se kestää noin 1–2 minuuttia. Näet heti lyhyen
+    esikatselun. Koko raportti aukeaa, kun annat nimesi ja sähköpostiosoitteesi, ja se
+    lähetetään myös sähköpostiisi. Raportti on suuntaa antava arvio, ei lupaus säästöistä.
+    Kartoituksen löydät osoitteesta https://www.bizvision.fi/kartoitus.
+
+- q: Mitä eroa on tekoälykartoituksella ja maksuttomalla tekoälyauditoinnilla?
+  a: >-
+    Maksuton tekoälyauditointi on keskustelu Pekan kanssa, jossa käydään läpi yrityksesi
+    todelliset prosessit. Tekoälykartoitus on nopea, automaattinen lähtökohta, joka perustuu
+    verkkosivuihisi ja muutamaan lomakkeella annettuun tietoon. Kartoituksen tekeminen ensin on
+    vapaaehtoista: voit varata auditoinnin myös ilman sitä.
+
 - q: Miten otan yhteyttä?
   a: >-
     Voit lähettää viestin osoitteeseen info@bizvision.fi tai ottaa yhteyttä sivuston kautta.
@@ -71,8 +87,11 @@
 
 - q: Paljonko palvelunne maksavat?
   a: >-
-    Hinnoittelemme jokaisen projektin kiinteällä hinnalla tarpeen mukaan. Saat selkeän hinnan
-    maksuttoman 20–30 minuutin tekoälyauditoinnin jälkeen, ennen kuin mitään rakennetaan.
+    Hinnoittelemme jokaisen projektin kiinteällä hinnalla tarpeen mukaan. Tämä koskee kaikkia
+    rakentamiamme ratkaisuja, myös tekoälykartoituksen raportissa ehdotettuja, kuten
+    AI-asiakaspalvelijaa, sähköpostiagenttia tai raportointiautomaatiota. Ratkaisukohtaisia
+    hintoja ei ole julkaistu. Saat selkeän hinnan maksuttoman 20–30 minuutin
+    tekoälyauditoinnin jälkeen, ennen kuin mitään rakennetaan.
 
 - q: Teettekö hakukoneoptimointia (SEO)?
   a: >-
@@ -135,6 +154,22 @@
     Yes, the AI audit is free. If we find something worth fixing, you'll get a clear price before
     anything is built — nothing is scoped without your sign-off.
 
+- q: What is the AI assessment and where do I find it?
+  a: >-
+    The AI assessment is an automated, free estimate of where AI could save your company time.
+    It is made from your website's public pages and a few details you give in a form, and it
+    takes about 1–2 minutes. You see a short preview right away. The full report opens when you
+    give your name and email address, and it is also sent to your email. The report is an
+    indicative estimate, not a promise of savings. You can find the assessment at
+    https://www.bizvision.fi/en/assessment.
+
+- q: What is the difference between the AI assessment and the free AI audit?
+  a: >-
+    The free AI audit is a conversation with Pekka that goes through your company's actual
+    processes. The AI assessment is a quick, automated starting point based on your website and
+    a few details from a form. Doing the assessment first is optional: you can book the audit
+    without it.
+
 - q: How do I get in touch?
   a: >-
     You can send a message to info@bizvision.fi or get in touch through the website. We are
@@ -142,8 +177,11 @@
 
 - q: How much do your services cost?
   a: >-
-    Every project is priced at a fixed price based on your needs. You get a clear price after a
-    free 20–30 minute AI audit, before anything is built.
+    Every project is priced at a fixed price based on your needs. This applies to every
+    solution we build, including those suggested in the AI assessment report, such as an AI
+    customer-service assistant, an email agent or reporting automation. We haven't published
+    prices for individual solutions. You get a clear price after a free 20–30 minute AI audit,
+    before anything is built.
 
 - q: Do you do SEO?
   a: >-
