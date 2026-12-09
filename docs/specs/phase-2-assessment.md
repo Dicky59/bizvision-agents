@@ -252,6 +252,7 @@ Scoring per report:
   - (a) **A FAQ entry about the automated assessment**, fi and en: `/kartoitus` (en `/en/assessment`), what it does, and how it differs from the free AI audit. Add eval cases for it.
   - (b) **The query-rewrite example in `agents/assistant/prompts/understand.md`** (line 27) rewrites an audit price question to "maksuton kartoitus free audit ...". "Kartoitus" now names the assessment tool, so the rewrite can pull the assessment into an audit answer. Reword the example (rule 4: check it against the case files).
 - **Deployed `132bbf9`** (2026-12-08, `WORKER_PAUSE=20`): busy-worker check passed (worker step 29 s, job ready, attempts 1). FAQ re-imported (4 new, 4 updated, 12 unchanged, 4 removed, 0 errors); `tenants create` stored the `assessment` block (`enabled: false`), privacy notice `2026-12` and the new starter questions. Chat evals 33/33, injection 6/6. A ~9 s run of 502s during the api recreate (item 15). Details in `docs/runbook-a6-launch.md`.
+- **Mail checks, launch step 3** (2026-12-09): mail-tester 10/10 (no HTML part and no `List-Unsubscribe` cost nothing); Gmail Primary, Yahoo inbox, **Outlook.com Junk** with SPF, DKIM and DMARC pass, `compauth=pass reason=100`, SCL 5, BCL 0, `RF:JunkEmail`: authentication is fine, the filter is content and reputation. The report email and the reminder now have an HTML part (`multipart/alternative`, fi and en, plain text unchanged; fixed text, one labelled link plus the full URL, no images or remote resources). Tests cover both parts, fixed-text-only, escaping and identical links. Repeat the Outlook.com check after the deploy. Details: `docs/runbook-a6-launch.md`.
 - **Next:** launch step 2 (enable).
 
 ### State
@@ -281,6 +282,7 @@ Scoring per report:
 13. **Runbook step 1** could be a script that prompts for the Neon string itself (owner's suggestion after the password incident). Not built.
 14. ~~**Evidence URLs and person names.**~~ Closed 2026-12-06 (ADR-016): visitors get no evidence URLs, so a name in a page address cannot reach them; model-written addresses without a scheme are stripped too. The stored report and the admin listing keep the URLs.
 15. **Backlog: zero-downtime api replacement.** Each deploy gives about 9 s of 502 from Caddy while the single api container is recreated (measured 2026-12-08). Start the new api and wait for it to be healthy before stopping the old one. Accepted for now.
+16. **Backlog: DMARC `p=none` to `p=quarantine`** (owner, 2026-12-09). After two weeks of clean aggregate reports (SPF and DKIM aligned for every legitimate source, no unknown senders). Then consider `p=reject` later. DNS change by the owner.
 
 ### Rules that keep applying
 - **The repository is public.** Before any push, scan all unpushed commits (diffs and messages) for eval company names and domains. Vendor names are fine. Push only after the owner confirms.

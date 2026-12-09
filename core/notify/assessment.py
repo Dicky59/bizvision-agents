@@ -1,7 +1,8 @@
 """The assessment's emails (spec §2.5, ADR-009).
 
-Mail to the visitor is fixed text, the link and its last day: nothing from the site, the model or
-the form, as anyone can type any address. The notification goes to the tenant's handoff address.
+Mail to the visitor (plain text and an HTML twin) is fixed text, the link and its last day:
+nothing from the site, the model or the form, as anyone can type any address. The notification
+goes to the tenant's handoff address.
 """
 
 from dataclasses import dataclass
@@ -38,6 +39,11 @@ def _render(name: str, language: Lang, ctx: dict[str, object]) -> tuple[str, str
     )
 
 
+def _render_html(name: str, language: Lang, ctx: dict[str, object], title: str) -> str:
+    """The HTML part of a visitor mail; autoescaped because the template ends in .html."""
+    return _env.get_template(f"{language}/{name}.html").render(ctx | {"title": title})
+
+
 def render_report_email(
     *,
     to: str,
@@ -56,10 +62,12 @@ def render_report_email(
         "signature": signature,
     }
     subject, text = _render("assessment_report", language, ctx)
+    html = _render_html("assessment_report", language, ctx, subject)
     return EmailMessage(
         to=to,
         subject=subject,
         text=text,
+        html=html,
         reply_to=reply_to,
         idempotency_key=idempotency_key,
         from_name=from_name or None,
@@ -87,10 +95,12 @@ def render_reminder_email(
         "signature": signature,
     }
     subject, text = _render("assessment_reminder", language, ctx)
+    html = _render_html("assessment_reminder", language, ctx, subject)
     return EmailMessage(
         to=to,
         subject=subject,
         text=text,
+        html=html,
         reply_to=reply_to,
         idempotency_key=idempotency_key,
         from_name=from_name or None,

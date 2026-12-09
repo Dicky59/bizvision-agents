@@ -83,6 +83,27 @@ Run by the owner, deploying `132bbf9` with `WORKER_PAUSE=20`.
   EUR 0.011. `ASSESSMENT=off` smoke passed.
 - **Next:** step 2 (enable).
 
+## Result of the run (2026-12-09, step 3, mail checks)
+
+Run by the owner on the live pages, reminder box unticked.
+
+- **mail-tester: 10/10.** Remarks: no HTML part, no `List-Unsubscribe`; neither cost points.
+- **Gmail:** Primary inbox. **Yahoo:** inbox.
+- **Outlook.com: Junk.** Microsoft headers: `spf=pass`, `dkim=pass`, `dmarc=pass`,
+  `compauth=pass reason=100`, SCL 5, BCL 0, `RF:JunkEmail`. Authentication is fine, so this is
+  Microsoft's content and reputation filtering (a new sending domain with plain-text-only mail).
+- **Action (A6 plan item 5):** the report email and the reminder now go as `multipart/alternative`,
+  fi and en. The plain text part is unchanged. The HTML part is minimal: the same sentences, one
+  labelled link ("Avaa raportti" / "Open the report") with the full URL as text under it, the
+  signature; no images, no remote resources, no tracking pixels, a few inline styles, `lang` and
+  `<title>` set. It takes effect at the next deploy. **Repeat the Outlook.com check after that
+  deploy**; a new domain can stay in Junk for a while even with a perfect HTML part, and moving
+  a message to the inbox and replying are what build the reputation.
+- `List-Unsubscribe` is not added in this change (mail-tester gave no points for it); the
+  reminder's unsubscribe link is in its body.
+- **Backlog:** DMARC from `p=none` to `p=quarantine` after two weeks of clean aggregate reports
+  (spec §13).
+
 ## 0. Before you start
 
 - [ ] The site pages are deployed on Vercel and reachable by URL, **not linked** from
@@ -223,6 +244,7 @@ For each address below: on `https://www.bizvision.fi/kartoitus`, assess `www.biz
 
 Report back the score and the four inbox/spam results. If mail-tester or Outlook penalises
 text-only mail, Claude Code adds the HTML part (a later small deploy); the launch can go on.
+(Done 2026-12-09, see "Result of the run" for step 3.)
 
 ## 4. First real end-to-end run
 
